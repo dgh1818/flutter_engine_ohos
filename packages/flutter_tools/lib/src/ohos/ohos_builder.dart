@@ -80,10 +80,10 @@ class OhosDartBuilder implements OhosBuilder {
   late String ohosRootPath;
   late OhosBuildData ohosBuildData;
 
-  void parseData(FlutterProject flutterProject, Logger? logger) {
+  void parseData(FlutterProject flutterProject, Logger? logger, {bool releaseMode = false}) {
     ohosProject = flutterProject.ohos;
     ohosRootPath = ohosProject.ohosRoot.path;
-    ohosBuildData = OhosBuildData.parseOhosBuildData(ohosProject, logger);
+    ohosBuildData = OhosBuildData.parseOhosBuildData(ohosProject, logger, releaseMode: releaseMode);
   }
 
   /// eg:entry/src/main/resources/rawfile
@@ -438,11 +438,12 @@ class OhosDartBuilder implements OhosBuilder {
      * 4. ohpm install
      */
 
-    await checkOhosPluginsDependencies(project);
-    await addPluginsModules(project);
-    await addFlutterModuleAndPluginsSrcOverrides(project);
+    final bool releaseMode = ohosBuildInfo.buildInfo.mode.isRelease;
+    await checkOhosPluginsDependencies(project, releaseMode: releaseMode);
+    await addPluginsModules(project, releaseMode: releaseMode);
+    await addFlutterModuleAndPluginsSrcOverrides(project, releaseMode: releaseMode);
 
-    parseData(project, _logger);
+    parseData(project, _logger, releaseMode: releaseMode);
 
     final String output = await flutterAssemble(project, ohosBuildInfo, target);
 
@@ -459,7 +460,7 @@ class OhosDartBuilder implements OhosBuilder {
     await assembleHsps(_processUtils, project, ohosBuildInfo, target, _logger);
 
     await removePluginsModules(project);
-    await addFlutterModuleAndPluginsOverrides(project);
+    await addFlutterModuleAndPluginsOverrides(project, releaseMode: releaseMode);
     // ohosProject.deleteOhModulesCache();
     await ohpmInstall(processUtils: _processUtils, workingDirectory: ohosRootPath, logger: _logger);
   }

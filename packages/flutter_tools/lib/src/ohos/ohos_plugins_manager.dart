@@ -18,7 +18,10 @@ import '../project.dart';
 const String kUseAbsolutePathOfHar = 'useAbsolutePathOfHar';
 
 /// 检查 ohos plugin 依赖
-Future<void> checkOhosPluginsDependencies(FlutterProject flutterProject) async {
+Future<void> checkOhosPluginsDependencies(
+  FlutterProject flutterProject, {
+  bool releaseMode = false,
+}) async {
   final List<Plugin> plugins = (await findPlugins(
     flutterProject,
   )).where((Plugin p) => p.platforms.containsKey(OhosPlugin.kConfigKey)).toList();
@@ -35,8 +38,13 @@ Future<void> checkOhosPluginsDependencies(FlutterProject flutterProject) async {
   final config = JSON5.parse(packageConfig) as Map<String, dynamic>;
   final dependencies = config['dependencies'] as Map<String, dynamic>;
   dependencies['@ohos/flutter_ohos'] = 'har/flutter.har';
+  if (releaseMode) {
+    for (final plugin in plugins.where((Plugin p) => p.isDevDependency)) {
+      dependencies.remove(plugin.name);
+    }
+  }
   final removeList = <String>[];
-  for (final plugin in plugins) {
+  for (final plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
     for (final String key in dependencies.keys) {
       if (key.startsWith('@ohos') && key.contains(plugin.name)) {
         removeList.add(key);
@@ -67,7 +75,7 @@ Future<void> checkOhosPluginsDependencies(FlutterProject flutterProject) async {
 }
 
 /// 添加到工程级 build-profile.json5 的 modules 中
-Future<void> addPluginsModules(FlutterProject flutterProject) async {
+Future<void> addPluginsModules(FlutterProject flutterProject, {bool releaseMode = false}) async {
   final List<Plugin> plugins = (await findPlugins(
     flutterProject,
   )).where((Plugin p) => p.platforms.containsKey(OhosPlugin.kConfigKey)).toList();
@@ -81,10 +89,17 @@ Future<void> addPluginsModules(FlutterProject flutterProject) async {
   final String packageConfig = buildProfileFile.readAsStringSync();
   final buildProfile = JSON5.parse(packageConfig) as Map<String, dynamic>;
   final List<Map<dynamic, dynamic>> modules = (buildProfile['modules'] as List<dynamic>).cast();
+  if (releaseMode) {
+    final devNames = plugins
+        .where((Plugin p) => p.isDevDependency)
+        .map((Plugin p) => p.name)
+        .toSet();
+    modules.removeWhere((module) => devNames.contains(module['name']));
+  }
   final modulesMap = Map<String, dynamic>.fromEntries(
     modules.map((e) => MapEntry(e['name'] as String, e)),
   );
-  for (final plugin in plugins) {
+  for (final plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
     if (modulesMap.containsKey(plugin.name)) {
       continue;
     }
@@ -107,7 +122,10 @@ Future<void> addPluginsModules(FlutterProject flutterProject) async {
 }
 
 /// 在工程级的的oh-package.json5里添加flutter_module以及plugins的配置
-Future<void> addFlutterModuleAndPluginsSrcOverrides(FlutterProject flutterProject) async {
+Future<void> addFlutterModuleAndPluginsSrcOverrides(
+  FlutterProject flutterProject, {
+  bool releaseMode = false,
+}) async {
   final List<Plugin> plugins = (await findPlugins(
     flutterProject,
   )).where((Plugin p) => p.platforms.containsKey(OhosPlugin.kConfigKey)).toList();
@@ -123,8 +141,12 @@ Future<void> addFlutterModuleAndPluginsSrcOverrides(FlutterProject flutterProjec
   final config = JSON5.parse(packageConfig) as Map<String, dynamic>;
   final Map<String, dynamic> overrides =
       config['overrides'] as Map<String, dynamic>? ?? <String, dynamic>{};
-
-  for (final plugin in plugins) {
+  if (releaseMode) {
+    for (final plugin in plugins.where((Plugin p) => p.isDevDependency)) {
+      overrides.remove(plugin.name);
+    }
+  }
+  for (final plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
     overrides[plugin.name] = _relative(
       globals.fs.path.join(plugin.path, OhosPlugin.kConfigKey),
       flutterProject.ohos.ohosRoot.path,
@@ -175,7 +197,10 @@ Future<void> removePluginsModules(FlutterProject flutterProject) async {
 }
 
 /// 把flutter_module跟plugins的依赖写入工程级oh-package.json5里的overrides
-Future<void> addFlutterModuleAndPluginsOverrides(FlutterProject flutterProject) async {
+Future<void> addFlutterModuleAndPluginsOverrides(
+  FlutterProject flutterProject, {
+  bool releaseMode = false,
+}) async {
   final List<Plugin> plugins = (await findPlugins(
     flutterProject,
   )).where((Plugin p) => p.platforms.containsKey(OhosPlugin.kConfigKey)).toList();
@@ -191,10 +216,15 @@ Future<void> addFlutterModuleAndPluginsOverrides(FlutterProject flutterProject) 
   final config = JSON5.parse(packageConfig) as Map<String, dynamic>;
   final Map<String, dynamic> overrides =
       config['overrides'] as Map<String, dynamic>? ?? <String, dynamic>{};
+  if (releaseMode) {
+    for (final plugin in plugins.where((Plugin p) => p.isDevDependency)) {
+      overrides.remove(plugin.name);
+    }
+  }
   final SettingsFile settings = flutterProject.ohos.settings;
   final useAbsolutePathOfHar = settings.values[kUseAbsolutePathOfHar] == 'true';
 
-  for (final plugin in plugins) {
+  for (final plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
     final String absolutePath = globals.fs.path.join(
       flutterProject.ohos.ohosRoot.path,
       'har/${plugin.name}.har',
