@@ -81,7 +81,9 @@ std::optional<Snapshot> TextureContents::RenderToSnapshot(
   // rects.
   auto bounds = destination_rect_;
   auto opacity = GetOpacity();
-  if (source_rect_ == Rect::MakeSize(texture_->GetSize()) &&
+  if (TextureTransfer(texture_->GetTextureDescriptor().color_space) == 0 &&
+      !texture_->GetTextureDescriptor().color_range_limited &&
+      source_rect_ == Rect::MakeSize(texture_->GetSize()) &&
       (opacity >= 1 - kEhCloseEnough || defer_applying_opacity_)) {
     auto scale = Vector2(bounds.GetSize() / Size(texture_->GetSize()));
     return Snapshot{.texture = texture_,
@@ -93,6 +95,29 @@ std::optional<Snapshot> TextureContents::RenderToSnapshot(
                     .opacity = opacity,
                     .needs_rasterization_for_runtime_effects =
                         snapshots_need_rasterization_for_runtime_effects_};
+  }
+  if (defer_applying_opacity_ && opacity < 1 - kEhCloseEnough &&
+      source_rect_ == Rect::MakeSize(texture_->GetSize())) {
+    // Normalize HDR before the filter, but retain the original deferred
+    // opacity so color filters see the same alpha semantics as SDR textures.
+    auto normalized = TextureContents::MakeRect(destination_rect_);
+    normalized->SetTexture(texture_);
+    normalized->SetSourceRect(source_rect_);
+    normalized->SetSamplerDescriptor(sampler_descriptor_);
+    normalized->SetStrictSourceRect(strict_source_rect_enabled_);
+    auto snapshot = normalized->Contents::RenderToSnapshot(
+        renderer, entity,
+        {.coverage_limit = std::nullopt,
+         .sampler_descriptor =
+             options.sampler_descriptor.value_or(sampler_descriptor_),
+         .msaa_enabled = true,
+         .mip_count = options.mip_count,
+         .label = options.label,
+         .coverage_expansion = options.coverage_expansion});
+    if (snapshot.has_value()) {
+      snapshot->opacity = opacity;
+    }
+    return snapshot;
   }
   return Contents::RenderToSnapshot(
       renderer, entity,
@@ -150,11 +175,22 @@ bool TextureContents::Render(const ContentContext& renderer,
   }
 #endif  // IMPELLER_DEBUG
 
-  // The unified HDR presentation target is already encoded by our HLG path.
-  // Do not apply the upstream SDR/P3 conversion a second time to that pass.
+  // Only the negotiated presentation attachment is HLG; a 10-bit offscreen
+  // or P3 target is not sufficient to identify the output transfer.
+#ifdef FML_OS_OHOS
+  const auto target_texture = pass.GetRenderTarget().GetRenderTargetTexture();
+  const bool writes_hlg_swapchain =
+      target_texture && target_texture->GetTextureDescriptor().color_space ==
+                            TextureColorSpace::kBT2020HLG;
+  const bool hdr_intermediate =
+      !writes_hlg_swapchain && renderer.GetContext()->IsHlgPresentation() &&
+      pass.GetRenderTargetPixelFormat() == PixelFormat::kR16G16B16A16Float;
+#else
   const bool writes_hlg_swapchain =
       impeller::Context::enable_hdr_ &&
       pass.GetRenderTargetPixelFormat() == PixelFormat::kB10G10R10A2UNorm;
+  const bool hdr_intermediate = false;
+#endif
 
 #ifdef FML_OS_OHOS
   const float target_color_space =
@@ -211,6 +247,18 @@ bool TextureContents::Render(const ContentContext& renderer,
   pass.SetVertexBuffer(vertex_buffer);
   VS::BindFrameInfo(pass, data_host_buffer.EmplaceUniform(frame_info));
 
+  const auto& source_descriptor = texture_->GetTextureDescriptor();
+  auto set_hdr_uniforms = [&](auto& info) {
+    info.source_transfer = TextureTransfer(source_descriptor.color_space);
+    info.source_primaries = TextureUsesDisplayP3(source_descriptor.color_space);
+    info.source_limited_10bit =
+        !source_descriptor.color_range_limited
+            ? 0
+            : (source_descriptor.format == PixelFormat::kB10G10R10A2UNorm ? 1
+                                                                          : 2);
+    info.output_mode = writes_hlg_swapchain ? 1 : (hdr_intermediate ? 2 : 0);
+  };
+
   if (strict_source_rect_enabled_) {
     // For a strict source rect, shrink the texture coordinate range by half a
     // texel to ensure that linear filtering does not sample anything outside
@@ -218,9 +266,10 @@ bool TextureContents::Render(const ContentContext& renderer,
     auto strict_texture_coords =
         Rect::MakeSize(texture_->GetSize()).Project(source_rect_.Expand(-0.5));
 
-    FSStrict::FragInfo frag_info;
+    FSStrict::FragInfo frag_info{};
     frag_info.source_rect = Vector4(strict_texture_coords.GetLTRB());
     frag_info.alpha = GetOpacity();
+    set_hdr_uniforms(frag_info);
     frag_info.source_color_space = source_color_space;
     frag_info.target_color_space = target_color_space;
     FSStrict::BindFragInfo(pass, data_host_buffer.EmplaceUniform((frag_info)));
@@ -255,41 +304,7 @@ bool TextureContents::Render(const ContentContext& renderer,
   } else {
     FS::FragInfo frag_info{};
     frag_info.alpha = GetOpacity();
-    const auto& source_descriptor = texture_->GetTextureDescriptor();
-    frag_info.source_limited_10bit =
-        source_descriptor.color_range_limited &&
-                source_descriptor.format == PixelFormat::kB10G10R10A2UNorm
-            ? 1
-            : 0;
-    // Use the decoded image or video texture metadata for the transfer.
-    // SDR textures use the default sRGB transfer.
-    switch (texture_->GetTextureDescriptor().color_space) {
-      case TextureColorSpace::kHLG:
-      case TextureColorSpace::kBT2020HLG:
-      case TextureColorSpace::kDisplayP3HLG:
-        frag_info.source_transfer = 1;
-        break;
-      case TextureColorSpace::kPQ:
-      case TextureColorSpace::kBT2020PQ:
-      case TextureColorSpace::kDisplayP3PQ:
-        frag_info.source_transfer = 2;
-        break;
-      default:
-        frag_info.source_transfer = 0;
-        break;
-    }
-    // Encode only when writing the final 10-bit HLG presentation target.
-    // Offscreen/filter passes use a different format and must not accumulate
-    // another HLG transfer every time their texture is sampled.
-    frag_info.output_mode = writes_hlg_swapchain ? 1 : 0;
-    const auto texture_color_space =
-        texture_->GetTextureDescriptor().color_space;
-    frag_info.source_primaries =
-        (texture_color_space == TextureColorSpace::kDisplayP3 ||
-         texture_color_space == TextureColorSpace::kDisplayP3HLG ||
-         texture_color_space == TextureColorSpace::kDisplayP3PQ)
-            ? 1
-            : 0;
+    set_hdr_uniforms(frag_info);
     frag_info.source_color_space = source_color_space;
     frag_info.target_color_space = target_color_space;
     FS::BindFragInfo(pass, data_host_buffer.EmplaceUniform((frag_info)));

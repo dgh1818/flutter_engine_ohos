@@ -14,6 +14,7 @@
 #include "flutter/testing/testing.h"
 #include "gtest/gtest.h"
 #include "impeller/renderer/backend/vulkan/context_vk.h"
+#include "impeller/renderer/context.h"
 
 namespace impeller::ohos::testing {
 
@@ -141,6 +142,34 @@ TEST(OHBTextureSourceVKTest, CanImportRGBA8888) {
 
   OH_NativeWindow_DestroyNativeWindowBuffer(window_buffer);
   OH_NativeBuffer_Unreference(native_buffer);
+  context->Shutdown();
+}
+
+TEST(OHBTextureSourceVKTest, ImageFormatDoesNotInheritVideoHdrMode) {
+  struct RestoreMode {
+    int hdr = Context::hdr_;
+    bool is_image = Context::is_image_;
+    ~RestoreMode() {
+      Context::hdr_ = hdr;
+      Context::is_image_ = is_image;
+    }
+  } restore_mode;
+  Context::hdr_ = 1;
+  Context::is_image_ = true;
+  auto context = CreateContext();
+  ASSERT_TRUE(context);
+  OH_NativeBuffer* buffer =
+      AllocNativeBuffer(16, 16, NATIVEBUFFER_PIXEL_FMT_RGBA_8888);
+  ASSERT_NE(buffer, nullptr);
+  OHNativeWindowBuffer* window_buffer =
+      OH_NativeWindow_CreateNativeWindowBufferFromNativeBuffer(buffer);
+  ASSERT_NE(window_buffer, nullptr);
+  OHBTextureSourceVK source(context, window_buffer, TextureColorSpace::kSRGB);
+  EXPECT_TRUE(source.IsValid());
+  EXPECT_EQ(source.GetTextureDescriptor().format,
+            PixelFormat::kR8G8B8A8UNormInt);
+  OH_NativeWindow_DestroyNativeWindowBuffer(window_buffer);
+  OH_NativeBuffer_Unreference(buffer);
   context->Shutdown();
 }
 

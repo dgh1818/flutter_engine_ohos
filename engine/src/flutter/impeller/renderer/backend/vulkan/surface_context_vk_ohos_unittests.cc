@@ -31,6 +31,7 @@ TEST(SurfaceContextOhosTest, DefaultTargetColorSpaceIsSRGB) {
   SurfaceContextVK surface_context(context);
 
   EXPECT_EQ(surface_context.GetTargetColorSpace(), ColorSpace::kSRGB);
+  EXPECT_FALSE(surface_context.IsHlgPresentation());
 }
 
 TEST(SurfaceContextOhosTest, WindowSurfaceKeepsSRGBForNonWideGamutFormat) {
@@ -48,6 +49,8 @@ TEST(SurfaceContextOhosTest, WindowSurfaceKeepsSRGBForNonWideGamutFormat) {
 
   surface_context.SetTargetColorSpace(ColorSpace::kDisplayP3);
   EXPECT_EQ(surface_context.GetTargetColorSpace(), ColorSpace::kDisplayP3);
+  surface_context.SetTargetColorSpace(ColorSpace::kExtendedSRGB);
+  EXPECT_FALSE(surface_context.IsHlgPresentation());
 }
 
 }  // namespace testing

@@ -87,9 +87,12 @@ static std::optional<vk::SurfaceFormatKHR> ChooseSurfaceFormat(
       const auto color_space = vk::ColorSpaceKHR::eHdr10HlgEXT;
       const auto vk_preference = vk::SurfaceFormatKHR{
           vk::Format::eA2B10G10R10UnormPack32, color_space};
-      FML_LOG(ERROR) << "OHOS: requesting HDR swapchain color space "
-                     << vk::to_string(color_space);
-      return vk_preference;
+      if (ContainsFormat(formats, vk_preference)) {
+        FML_LOG(INFO) << "OHOS: requesting HDR swapchain color space "
+                      << vk::to_string(color_space);
+        return vk_preference;
+      }
+      FML_LOG(WARNING) << "OHOS: HLG swapchain unsupported; using SDR output";
     }
   }
 
@@ -193,11 +196,11 @@ KHRSwapchainImplVK::KHRSwapchainImplVK(const std::shared_ptr<Context>& context,
   }
 #ifdef FML_OS_OHOS
   PixelFormat offscreen_format;
-  if (hdr_ > kSDR) {
-    // Preserve linear HDR headroom and alpha precision in filters/saveLayers.
+  if (format.value().colorSpace == vk::ColorSpaceKHR::eHdr10HlgEXT) {
+    // Preserve HDR headroom and alpha precision in filters/saveLayers.
     // The final presentation remains the 10-bit HLG swapchain selected above.
     offscreen_format = PixelFormat::kR16G16B16A16Float;
-    FML_LOG(INFO) << "OHOS: HDR offscreen uses linear "
+    FML_LOG(INFO) << "OHOS: HDR offscreen uses "
                      "kR16G16B16A16Float working buffers";
   } else if (format.value().format == vk::Format::eA2B10G10R10UnormPack32) {
     FML_LOG(INFO)
@@ -299,6 +302,16 @@ KHRSwapchainImplVK::KHRSwapchainImplVK(const std::shared_ptr<Context>& context,
   texture_desc.format = ToPixelFormat(swapchain_info.imageFormat);
   texture_desc.size = ISize::MakeWH(swapchain_info.imageExtent.width,
                                     swapchain_info.imageExtent.height);
+#ifdef FML_OS_OHOS
+  // Mark only the actual presentation attachment. Offscreen textures keep
+  // their working-space metadata even when they use the same pixel format.
+  if (swapchain_info.imageColorSpace == vk::ColorSpaceKHR::eHdr10HlgEXT) {
+    texture_desc.color_space = TextureColorSpace::kBT2020HLG;
+  } else if (swapchain_info.imageColorSpace ==
+             vk::ColorSpaceKHR::eDisplayP3NonlinearEXT) {
+    texture_desc.color_space = TextureColorSpace::kDisplayP3;
+  }
+#endif
 
   std::vector<std::shared_ptr<KHRSwapchainImageVK>> swapchain_images;
   std::vector<vk::UniqueSemaphore> present_semaphores;

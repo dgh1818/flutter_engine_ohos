@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "impeller/core/formats.h"
+#include "impeller/entity/contents/texture_contents.h"
 
 namespace impeller {
 
@@ -22,6 +23,26 @@ std::optional<Snapshot> TextureFilterInput::GetSnapshot(
     const Entity& entity,
     std::optional<Rect> coverage_limit,
     int32_t mip_count) const {
+  const auto& descriptor = texture_->GetTextureDescriptor();
+  if (TextureTransfer(descriptor.color_space) != 0 ||
+      descriptor.color_range_limited) {
+    // Filters expect working-space pixels, not encoded HLG/PQ samples.
+    auto contents =
+        TextureContents::MakeRect(Rect::MakeSize(texture_->GetSize()));
+    contents->SetTexture(texture_);
+    contents->SetSourceRect(Rect::MakeSize(texture_->GetSize()));
+    auto snapshot =
+        contents->RenderToSnapshot(renderer, Entity(),
+                                   {.coverage_limit = std::nullopt,
+                                    .sampler_descriptor = std::nullopt,
+                                    .msaa_enabled = true,
+                                    .mip_count = mip_count,
+                                    .label = label});
+    if (snapshot.has_value()) {
+      snapshot->transform = GetTransform(entity) * snapshot->transform;
+    }
+    return snapshot;
+  }
   auto snapshot =
       Snapshot{.texture = texture_, .transform = GetTransform(entity)};
   if (texture_->GetMipCount() > 1) {

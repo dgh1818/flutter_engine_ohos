@@ -53,6 +53,19 @@ config("relative_flutter_ohos_headers") {
   include_dirs = [ "public" ]
 }
 
+source_set("ai_hdr_processor") {
+  public = [ "ai_hdr_processor.h" ]
+  sources = [ "ai_hdr_processor.cpp" ]
+  defines = [ "__MUSL__" ]
+  deps = [ "//flutter/fml" ]
+  libs = [
+    "image_processing",
+    "native_buffer",
+    "native_color_space_manager",
+    "pixelmap",
+  ]
+}
+
 bin_to_assembly("icudtl_asm") {
   deps = []
   input = "//flutter/third_party/icu/flutter/icudtl.dat"
@@ -110,7 +123,6 @@ source_set("flutter_ohos_sources") {
     "./accessibility/ohos_semantics_inspector.cpp",
     "./accessibility/ohos_semantics_node.cpp",
     "./accessibility/ohos_semantics_tree.cpp",
-    "ai_hdr_processor.cpp",
     "image_lru.cpp",
     "mpf_decoder.cpp",
     "ohos_context_gl_skia.cpp",
@@ -147,6 +159,7 @@ source_set("flutter_ohos_sources") {
   ]
 
   deps = [
+    ":ai_hdr_processor",
     "//flutter/impeller/display_list",
     "//flutter/shell/platform/common:common_cpp_input",
     "//flutter/shell/platform/common:common_cpp_switches",

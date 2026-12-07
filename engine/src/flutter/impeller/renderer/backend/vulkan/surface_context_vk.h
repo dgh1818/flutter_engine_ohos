@@ -146,6 +146,8 @@ class SurfaceContextVK : public Context,
   void SetIsPreload(bool is_preload) { is_preload_ = is_preload; }
 
 #ifdef FML_OS_OHOS
+  bool IsHlgPresentation() const override;
+
   void SetTargetColorSpace(ColorSpace color_space) {
     target_color_space_ = color_space;
   }

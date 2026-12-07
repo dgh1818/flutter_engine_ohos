@@ -5,6 +5,7 @@
 #ifndef FLUTTER_IMPELLER_RENDERER_CONTEXT_H_
 #define FLUTTER_IMPELLER_RENDERER_CONTEXT_H_
 
+#include <atomic>
 #include <future>
 #include <memory>
 #include <string>
@@ -123,9 +124,13 @@ class Context {
   ///
   virtual bool IsValid() const = 0;
 
-  static int hdr_;
-  static bool is_image_;
-  static bool enable_hdr_;
+  /// Whether this context currently presents to a negotiated HLG surface.
+  virtual bool IsHlgPresentation() const { return false; }
+
+  // Updated by dart:ui on the UI thread and consumed by render/decode threads.
+  static std::atomic<int> hdr_;
+  static std::atomic<bool> is_image_;
+  static std::atomic<bool> enable_hdr_;
 
   //----------------------------------------------------------------------------
   /// @brief      Get the capabilities of Impeller context. All optionally

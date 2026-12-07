@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -446,9 +447,20 @@ OH_PixelmapNative* CopyPixelmapToDmaRGBA8888(OH_PixelmapNative* src) {
 
 }  // namespace
 
-OH_PixelmapNative* ConvertSdrToHlg(OH_PixelmapNative* sdr, bool source_is_dma) {
+OH_PixelmapNative* ConvertSdrToHlg(OH_PixelmapNative* sdr,
+                                   bool source_is_dma,
+                                   ColorSpaceName source_color_space) {
   if (!g_sdr_to_hlg_supported) {
     return nullptr;
+  }
+  if (source_color_space != SRGB) {
+    const auto source =
+        MakeInfo(kSourceMetadataType, source_color_space, kSourcePixelFormat);
+    const auto target =
+        MakeInfo(kTargetMetadataType, kTargetColorSpace, kTargetPixelFormat);
+    if (!OH_ImageProcessing_IsColorSpaceConversionSupported(&source, &target)) {
+      return nullptr;
+    }
   }
   VpeSlot slot;
 
@@ -541,7 +553,7 @@ OH_PixelmapNative* ConvertSdrToHlg(OH_PixelmapNative* sdr, bool source_is_dma) {
   // labels its inputs too); an unlabeled input makes the VPE apply a wrong
   // conversion matrix and the result comes out false-colored.
   OH_NativeColorSpaceManager* cs_in =
-      OH_NativeColorSpaceManager_CreateFromName(SRGB);
+      OH_NativeColorSpaceManager_CreateFromName(source_color_space);
   if (cs_in != nullptr) {
     OH_PixelmapNative_SetColorSpaceNative(dma_src, cs_in);
     OH_NativeColorSpaceManager_Destroy(cs_in);
@@ -605,6 +617,95 @@ OH_PixelmapNative* ConvertSdrToHlg(OH_PixelmapNative* sdr, bool source_is_dma) {
 
   FML_LOG(ERROR) << "AiHdr: SDR -> BT.2020 HLG conversion ok";
   return hlg;
+}
+
+bool ConvertRawSdrToHlg(const uint8_t* pixels,
+                        uint32_t width,
+                        uint32_t height,
+                        uint32_t color_space,
+                        uint8_t* output) {
+  if (!pixels || !output || width < 32 || height < 32 || width > 8880 ||
+      height > 8880 || !IsSdrToHlgSupported()) {
+    return false;
+  }
+  const auto source_color_space =
+      color_space == 0 ? SRGB : static_cast<ColorSpaceName>(color_space);
+  if (source_color_space != SRGB && source_color_space != SRGB_LIMIT &&
+      source_color_space != DISPLAY_P3 &&
+      source_color_space != DISPLAY_P3_LIMIT &&
+      source_color_space != ADOBE_RGB) {
+    return false;
+  }
+  static std::mutex raw_mutex;
+  std::lock_guard<std::mutex> lock(raw_mutex);
+  const size_t row_bytes = static_cast<size_t>(width) * 4;
+  const size_t size = row_bytes * height;
+  for (size_t i = 3; i < size; i += 4) {
+    if (pixels[i] != 255) {
+      return false;
+    }
+  }
+
+  OH_Pixelmap_InitializationOptions* options = nullptr;
+  if (OH_PixelmapInitializationOptions_Create(&options) != IMAGE_SUCCESS ||
+      !options) {
+    return false;
+  }
+  OH_PixelmapInitializationOptions_SetWidth(options, width);
+  OH_PixelmapInitializationOptions_SetHeight(options, height);
+  OH_PixelmapInitializationOptions_SetPixelFormat(options,
+                                                  PIXEL_FORMAT_RGBA_8888);
+  OH_PixelmapInitializationOptions_SetAlphaType(options,
+                                                PIXELMAP_ALPHA_TYPE_OPAQUE);
+  OH_PixelmapInitializationOptions_SetRowStride(
+      options, static_cast<int32_t>(AiHdrAlignTo(width * 4, 64)));
+  OH_PixelmapNative* raw = nullptr;
+  const auto create_result =
+      OH_PixelmapNative_CreateEmptyPixelmapUsingAllocator(
+          options, IMAGE_ALLOCATOR_MODE_DMA, &raw);
+  OH_PixelmapInitializationOptions_Release(options);
+  if (create_result != IMAGE_SUCCESS || !raw) {
+    return false;
+  }
+  using PixelmapPtr =
+      std::unique_ptr<OH_PixelmapNative, decltype(&OH_PixelmapNative_Release)>;
+  PixelmapPtr source(raw, OH_PixelmapNative_Release);
+  uint32_t actual_width = 0, actual_height = 0, stride = 0;
+  int32_t format = 0;
+  if (!AiHdrGetPixelmapInfo(source.get(), &actual_width, &actual_height,
+                            &stride, &format) ||
+      actual_width != width || actual_height != height || stride < row_bytes) {
+    return false;
+  }
+  {
+    std::vector<uint8_t> buffer(static_cast<size_t>(stride) * height);
+    memcpy(buffer.data(), pixels, size);
+    if (OH_PixelmapNative_WritePixels(source.get(), buffer.data(),
+                                      buffer.size()) != IMAGE_SUCCESS) {
+      return false;
+    }
+  }
+  PixelmapPtr hlg(ConvertSdrToHlg(source.get(), true, source_color_space),
+                  OH_PixelmapNative_Release);
+  if (!hlg ||
+      !AiHdrGetPixelmapInfo(hlg.get(), &actual_width, &actual_height, &stride,
+                            &format) ||
+      actual_width != width || actual_height != height || stride < row_bytes ||
+      format != PIXEL_FORMAT_RGBA_1010102) {
+    return false;
+  }
+  source.reset();
+  std::vector<uint8_t> buffer(static_cast<size_t>(stride) * height);
+  size_t read_size = buffer.size();
+  if (OH_PixelmapNative_ReadPixels(hlg.get(), buffer.data(), &read_size) !=
+          IMAGE_SUCCESS ||
+      read_size < size) {
+    return false;
+  }
+  memcpy(output, buffer.data(), size);
+  FML_LOG(INFO) << "AiHdr: raw pixelmap converted to HLG " << width << "x"
+                << height << " source_color_space=" << color_space;
+  return true;
 }
 
 }  // namespace ai_hdr

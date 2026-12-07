@@ -30,9 +30,9 @@ bool Context::UpdateOffscreenLayerPixelFormat(PixelFormat format) {
   return false;
 }
 
-int Context::hdr_ = 0;
-bool Context::is_image_ = true;
-bool Context::enable_hdr_ = false;
+std::atomic<int> Context::hdr_{0};
+std::atomic<bool> Context::is_image_{true};
+std::atomic<bool> Context::enable_hdr_{false};
 
 bool Context::EnqueueCommandBuffer(
     std::shared_ptr<CommandBuffer> command_buffer) {

@@ -20,6 +20,7 @@
 #include "flutter/lib/ui/painting/ohos_color_space.h"
 #if defined(FML_OS_OHOS)
 #include "flutter/lib/ui/painting/image_generator.h"
+#include "flutter/shell/platform/ohos/ai_hdr_processor.h"
 #endif  // FML_OS_OHOS
 #include "impeller/core/device_buffer.h"
 #include "impeller/core/formats.h"
@@ -893,6 +894,33 @@ void ImageDecoderImpeller::Decode(fml::RefPtr<ImageDescriptor> descriptor,
 
 #ifdef FML_OS_OHOS
     auto colorspace2 = raw_descriptor->get_colorspace();
+    const auto& image_size = bitmap_result->image_info.size;
+    const auto& input = bitmap_result->device_buffer;
+    if (!raw_descriptor->is_compressed() && options.dynamic_range_policy == 1 &&
+        bitmap_result->image_info.format ==
+            impeller::PixelFormat::kR8G8B8A8UNormInt &&
+        image_size.width >= 32 && image_size.height >= 32 &&
+        image_size.width <= 8880 && image_size.height <= 8880 &&
+        input->GetDeviceBufferDescriptor().size ==
+            static_cast<size_t>(image_size.width) *
+                static_cast<size_t>(image_size.height) * 4) {
+      impeller::DeviceBufferDescriptor hdr_descriptor;
+      hdr_descriptor.storage_mode = impeller::StorageMode::kHostVisible;
+      hdr_descriptor.size = input->GetDeviceBufferDescriptor().size;
+      auto hdr_buffer =
+          context->GetResourceAllocator()->CreateBuffer(hdr_descriptor);
+      if (hdr_buffer &&
+          ai_hdr::ConvertRawSdrToHlg(
+              input->OnGetContents(), static_cast<uint32_t>(image_size.width),
+              static_cast<uint32_t>(image_size.height), colorspace2,
+              hdr_buffer->OnGetContents())) {
+        hdr_buffer->Flush();
+        bitmap_result->device_buffer = std::move(hdr_buffer);
+        bitmap_result->image_info.format =
+            impeller::PixelFormat::kB10G10R10A2UNorm;
+        colorspace2 = 9;
+      }
+    }
 #else
     auto colorspace2 = 0;
 #endif

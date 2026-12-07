@@ -4,6 +4,9 @@
 #ifndef FLUTTER_SHELL_PLATFORM_OHOS_AI_HDR_PROCESSOR_H_
 #define FLUTTER_SHELL_PLATFORM_OHOS_AI_HDR_PROCESSOR_H_
 
+#include <native_color_space_manager/native_color_space_manager.h>
+#include <cstdint>
+
 struct OH_PixelmapNative;
 
 namespace ai_hdr {
@@ -15,7 +18,15 @@ namespace ai_hdr {
 // environment remains initialized after the one-shot probe. `source_is_dma`
 // must reflect whether `sdr` is DMA resident. Returns a new PixelMap the
 // caller owns, or nullptr on failure.
-OH_PixelmapNative* ConvertSdrToHlg(OH_PixelmapNative* sdr, bool source_is_dma);
+OH_PixelmapNative* ConvertSdrToHlg(OH_PixelmapNative* sdr,
+                                   bool source_is_dma,
+                                   ColorSpaceName source_color_space = SRGB);
+
+bool ConvertRawSdrToHlg(const uint8_t* pixels,
+                        uint32_t width,
+                        uint32_t height,
+                        uint32_t color_space,
+                        uint8_t* output);
 
 // One-shot capability probe. Queries the vendor VPE for the SDR -> BT.2020
 // HLG color space conversion combinations this feature relies on and logs

@@ -73,7 +73,8 @@ class ImageDescriptor : public RefCountedDartWrappable<ImageDescriptor> {
                       int width,
                       int height,
                       int row_bytes,
-                      int pixel_format);
+                      int pixel_format,
+                      int ohos_color_space);
 
   /// @brief  Associates a flutter::Codec object with the dart.ui Codec handle.
   void instantiateCodec(Dart_Handle codec,
@@ -176,6 +177,7 @@ class ImageDescriptor : public RefCountedDartWrappable<ImageDescriptor> {
   ImageInfo image_info_;  // OHOS fork (AI HDR): refreshed on policy switch
   std::shared_ptr<ImageGenerator> generator_;
   std::optional<size_t> row_bytes_;
+  uint32_t raw_color_space_ = 0;
 
   DEFINE_WRAPPERTYPEINFO();
   FML_FRIEND_MAKE_REF_COUNTED(ImageDescriptor);

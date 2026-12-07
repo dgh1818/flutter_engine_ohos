@@ -212,6 +212,9 @@ source_set("ui") {
       "//flutter/impeller/display_list",
       "//flutter/impeller/display_list:skia_conversions",
     ]
+    if (is_ohos) {
+      deps += [ "//flutter/shell/platform/ohos:ai_hdr_processor" ]
+    }
   }
 
   if (!defined(defines)) {

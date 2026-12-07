@@ -9030,6 +9030,9 @@ abstract class ImageDescriptor {
   /// The `rowBytes` parameter is the number of bytes consumed by each row of
   /// pixels in the data buffer. If unspecified, it defaults to `width` multiplied
   /// by the number of bytes per pixel in the provided `format`.
+  /// On OHOS, `ohosColorSpace` is the decoded PixelMap's `ColorSpace` value,
+  /// including its transfer function and range. It must describe these pixels,
+  /// not the encoded file. If omitted or unknown, no HDR transfer is assumed.
   // Not async because there's no expensive work to do here.
   factory ImageDescriptor.raw(
     ImmutableBuffer buffer, {
@@ -9037,6 +9040,7 @@ abstract class ImageDescriptor {
     required int height,
     int? rowBytes,
     required PixelFormat pixelFormat,
+    int? ohosColorSpace,
   }) = _NativeImageDescriptor.raw;
 
   /// Creates an image descriptor from encoded data in a supported format.
@@ -9115,18 +9119,19 @@ base class _NativeImageDescriptor extends NativeFieldWrapperClass1 implements Im
     required int height,
     int? rowBytes,
     required PixelFormat pixelFormat,
+    int? ohosColorSpace,
   }) {
     _width = width;
     _height = height;
     // We only support 4 byte pixel formats in the PixelFormat enum.
     _bytesPerPixel = 4;
-    _initRaw(this, buffer, width, height, rowBytes ?? -1, pixelFormat.index);
+    _initRaw(this, buffer, width, height, rowBytes ?? -1, pixelFormat.index, ohosColorSpace ?? 0);
   }
 
   @Native<Handle Function(Handle, Pointer<Void>, Handle)>(symbol: 'ImageDescriptor::initEncoded')
   external String? _initEncoded(ImmutableBuffer buffer, _Callback<void> callback);
 
-  @Native<Void Function(Handle, Handle, Int32, Int32, Int32, Int32)>(
+  @Native<Void Function(Handle, Handle, Int32, Int32, Int32, Int32, Int32)>(
     symbol: 'ImageDescriptor::initRaw',
   )
   external static void _initRaw(
@@ -9136,6 +9141,7 @@ base class _NativeImageDescriptor extends NativeFieldWrapperClass1 implements Im
     int height,
     int rowBytes,
     int pixelFormat,
+    int ohosColorSpace,
   );
 
   int? _width;

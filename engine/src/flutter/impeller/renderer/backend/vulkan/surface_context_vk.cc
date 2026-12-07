@@ -14,6 +14,11 @@
 namespace impeller {
 
 #ifdef FML_OS_OHOS
+bool SurfaceContextVK::IsHlgPresentation() const {
+  return swapchain_ && swapchain_->IsValid() &&
+         swapchain_->GetSurfaceColorSpace() == vk::ColorSpaceKHR::eHdr10HlgEXT;
+}
+
 namespace {
 
 ColorSpace GetTargetColorSpaceForSurface(vk::ColorSpaceKHR color_space) {

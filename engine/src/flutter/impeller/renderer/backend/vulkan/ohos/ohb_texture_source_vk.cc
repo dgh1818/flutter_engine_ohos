@@ -113,7 +113,7 @@ static TextureDescriptor CreateTextureDescriptorFromNativeWindowBuffer(
   }
 
   descriptor.format = ToPixelFormat(nativebuffer_config.format);
-  if (impeller::Context::hdr_ > 0) {
+  if (!impeller::Context::is_image_ && impeller::Context::hdr_ > 0) {
     descriptor.format = PixelFormat::kB10G10R10A2UNorm;
   }
   descriptor.size =

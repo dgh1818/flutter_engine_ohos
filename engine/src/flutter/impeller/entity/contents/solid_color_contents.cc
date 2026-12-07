@@ -98,9 +98,16 @@ bool SolidColorContents::Render(const ContentContext& renderer,
   // Encode SDR Flutter UI into HLG only when this pass writes directly to the
   // final HDR presentation target. Offscreen/filter passes remain linear and
   // are encoded once when their texture is composed into the swapchain.
+#ifdef FML_OS_OHOS
+  const auto target_texture = pass.GetRenderTarget().GetRenderTargetTexture();
+  const bool writes_hlg_swapchain =
+      target_texture && target_texture->GetTextureDescriptor().color_space ==
+                            TextureColorSpace::kBT2020HLG;
+#else
   const bool writes_hlg_swapchain =
       impeller::Context::enable_hdr_ &&
       pass.GetRenderTargetPixelFormat() == PixelFormat::kB10G10R10A2UNorm;
+#endif
   frag_info.output_mode = writes_hlg_swapchain ? 1 : 0;
 
   PipelineBuilderCallback pipeline_callback =

@@ -166,7 +166,8 @@ void ImageDescriptor::initRaw(Dart_Handle descriptor_handle,
                               int width,
                               int height,
                               int row_bytes,
-                              int pixel_format) {
+                              int pixel_format,
+                              int ohos_color_space) {
   ImageDescriptor::PixelFormat image_descriptor_pixel_format =
       toImageDescriptorPixelFormat(pixel_format);
   sk_sp<SkColorSpace> color_space = SkColorSpace::MakeSRGB();
@@ -187,6 +188,7 @@ void ImageDescriptor::initRaw(Dart_Handle descriptor_handle,
   auto descriptor = fml::MakeRefCounted<ImageDescriptor>(
       data->data(), image_info,
       row_bytes == -1 ? std::nullopt : std::optional<size_t>(row_bytes));
+  descriptor->raw_color_space_ = static_cast<uint32_t>(ohos_color_space);
   descriptor->AssociateWithDartWrapper(descriptor_handle);
 }
 
@@ -313,8 +315,7 @@ int ImageDescriptor::bytesPerPixel() const {
 
 uint32_t ImageDescriptor::get_colorspace() {
   if (!generator_) {
-    // A 10-bit pixel format alone does not identify primaries or transfer.
-    return 0;
+    return raw_color_space_;
   }
   return generator_->GetColorSpace(0);
 }
