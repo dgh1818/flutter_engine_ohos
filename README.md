@@ -1,5 +1,109 @@
-Flutter SDK & Engine 仓库
-========================
+# Flutter OHOS 3.47.9 HDR
+
+**简体中文** | [English](README.en.md)
+
+本分支是面向 OpenHarmony / HarmonyOS 应用的 Flutter SDK 和 Engine 定制版本，基于 [CPF-Flutter 的 OpenHarmony 适配](https://gitcode.com/CPF-Flutter/flutter_flutter)，用于 [Immich OHOS](https://github.com/dgh1818/immich_ohos) 等应用。它包含 Flutter 框架、工具和引擎源码，以及图片 HDR 和本地像素色彩处理相关改动。
+
+本项目是个人维护的 fork。请明确选择 `oh-3.47.9-dev-hdr` 分支；`oh-3.47.9-hdr-upstream-align` 是独立的实验分支。不同分支和 Flutter 版本的引擎产物不能直接混用。
+
+## 获取源码
+
+```bash
+git clone --branch oh-3.47.9-dev-hdr https://github.com/dgh1818/flutter_engine_ohos.git
+cd flutter_engine_ohos
+
+git rev-parse HEAD
+```
+
+仓库包含源码，不包含上述分支对应的完整预编译 SDK 和引擎产物。下方保留的上游下载链接属于对应版本的上游发行包，不代表包含本分支的 HDR 改动。`flutter --version` 的版本字符串受 Git 标签和 SDK 状态影响；复现构建时请同时记录源码 commit 和产物哈希。
+
+## 准备构建环境
+
+准备 Linux 或 WSL 构建环境、Git、Python 3、`depot_tools` / `gclient`，以及可用的 OpenHarmony / HarmonyOS SDK、Node.js、ohpm 和 hvigor。将 `depot_tools` 以及 SDK 配套工具加入 `PATH`，并按 SDK 安装方式配置 `DEVECO_SDK_HOME`。环境和依赖的详细说明见 [Engine 构建指南](engine/README.md) 和下方上游开发文档。
+
+在仓库根目录准备 gclient 配置并同步 Engine 依赖：
+
+```bash
+cp engine/scripts/ohos.gclient .gclient
+# 编辑 .gclient：将其中的 url 改为本仓库的 GitHub 地址，保留 deps_file: DEPS_ohos。
+gclient sync
+```
+
+第三方依赖由 `DEPS_ohos` 和 gclient 指定来源及版本，不需要为了使用本分支而逐个 fork。首次同步会下载较多依赖，且需要能访问这些依赖地址。按 [Engine 构建指南](engine/README.md) 完成其余环境准备后，确认使用的是本仓库的 Flutter 工具：
+
+```bash
+export FLUTTER_OHOS_ROOT="$(pwd)"
+export PATH="$FLUTTER_OHOS_ROOT/bin:$PATH"
+flutter --version
+flutter doctor -v
+```
+
+## 编译 OHOS ARM64 release 引擎
+
+以下命令在仓库的 `engine` 目录执行。可按机器内存调整并行数；`FLUTTER_OHOS_BUILD_JOBS` 不设置时使用构建工具默认值。
+
+```bash
+cd "$FLUTTER_OHOS_ROOT/engine"
+export FLUTTER_OHOS_BUILD_JOBS=3
+./ohos -t release
+```
+
+构建成功后，目标产物位于 `engine/src/out/ohos_release_arm64/`，本机宿主工具位于 `engine/src/out/host_release/`。需要单独生成 HAR 时，可在已完成目标编译并配置好 SDK、ohpm 和 hvigor 后执行：
+
+```bash
+./ohos -n har -t release
+```
+
+检查 `ohos_release_arm64/flutter.har`、`libflutter.so`、`flutter_patched_sdk/` 和 `gen/dart-pkg/sky_engine/`，以及匹配平台和目标架构的 `gen_snapshot`。`./ohos --help` 可查看支持的构建类型和架构。只有命令成功退出并确认产物后，才能把本次构建当作完成。
+
+## 用本地引擎构建应用
+
+应用必须使用与引擎匹配的 Flutter framework、Dart / `sky_engine`、patched SDK、宿主工具及目标架构工具。仅替换 `flutter.har`，或只在 FVM 中创建一个 3.47.9 目录名，不能保证这些组件匹配。使用本仓库源码和同一次构建产物；普通 `flutter build hap` 可能使用 SDK 缓存或下载的引擎，未必包含本分支改动。
+
+在已配置好鸿蒙应用构建环境的同一台 Linux / WSL 主机上，可按本地构建产物选择引擎：
+
+```bash
+cd /path/to/your_flutter_app
+flutter build hap --release --target-platform ohos-arm64 \
+  --local-engine-src-path="$FLUTTER_OHOS_ROOT/engine/src" \
+  --local-engine=ohos_release_arm64 \
+  --local-engine-host=host_release
+```
+
+确保调用的 `flutter` 来自本分支 SDK。构建工具的运行平台与 App 目标架构是两回事：在 Windows 上构建应用时，需要可在 Windows 运行、能为 OHOS ARM64 生成匹配 AOT 的工具，不能直接使用 Linux 的 `gen_snapshot`。不同构建环境及签名配置请参考 [Engine 构建指南](engine/README.md)。
+
+可以在应用目录比较实际使用的 HAR 与本地引擎 HAR：
+
+```bash
+sha256sum "$FLUTTER_OHOS_ROOT/engine/src/out/ohos_release_arm64/flutter.har" \
+  ohos/har/flutter.har
+```
+
+要核对最终 HAP 中的引擎，可分别对 HAR 内的 `package/libs/arm64-v8a/libflutter.so` 和 HAP 内的 `libs/arm64-v8a/libflutter.so` 计算 SHA-256。HAP 的文件名和输出路径取决于构建及签名配置。
+
+## HDR 接口与验证
+
+本分支在 `dart:ui` 中提供 `SetHdr.enableHdr`、图片动态范围策略以及 `ImageDescriptor.raw` 的 `ohosColorSpace` 参数；具体签名以 [set_hdr.dart](engine/src/flutter/lib/ui/set_hdr.dart) 和 [painting.dart](engine/src/flutter/lib/ui/painting.dart) 为准。例如，在使用本分支 SDK 的 OHOS 应用中：
+
+```dart
+import 'dart:ui' as ui;
+
+void setImageHdrEnabled(bool enabled) {
+  ui.SetHdr.enableHdr(enable_hdr: enabled);
+}
+```
+
+应用还需要按实际图片解码结果传递像素格式、色彩空间和动态范围策略。可用能力取决于设备、系统、图片格式和应用配置；源码或编译成功不代表所有 HDR 开关、格式和显示效果均已通过真机验证。
+
+## 许可证
+
+Flutter 源码的许可见 [LICENSE](LICENSE)，其 Google 专利授权另见 [PATENT_GRANT](PATENT_GRANT)。OpenHarmony 适配代码及第三方组件还可能适用各自的许可文件，例如 [LICENSE_KHZG](LICENSE_KHZG)。请按相关文件和第三方声明使用与分发。
+
+---
+
+## 上游原有说明
+
+以下内容保留自上游文档，其中的发布包、版本规划及仓库迁移信息以其所指向的上游项目为准。
 
 <span style="color:red">**仓库迁移公告**：Flutter 鸿蒙化相关仓库已整体迁移至 [CPF-Flutter](https://gitcode.com/CPF-Flutter) 组织。本仓库（flutter_flutter）新地址为 [CPF-Flutter/flutter_flutter](https://gitcode.com/CPF-Flutter/flutter_flutter)，旧仓库将不再维护，请及时更新远程地址和依赖引用。详情参见：[迁移公告](https://gitcode.com/openharmony-tpc/flutter_flutter/wiki/Flutter%20%E9%B8%BF%E8%92%99%E5%8C%96%E4%BB%93%E5%BA%93%E8%BF%81%E7%A7%BB%E5%85%AC%E5%91%8A%EF%BC%9A%E5%85%A8%E6%96%B0%20CPF-Flutter%20%E7%BB%84%E7%BB%87%E4%B8%8A%E7%BA%BF)</span>
 

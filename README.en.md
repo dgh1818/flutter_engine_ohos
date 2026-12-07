@@ -1,5 +1,109 @@
-Flutter SDK Repository
-=====================
+# Flutter OHOS 3.47.9 HDR
+
+[简体中文](README.md) | **English**
+
+This branch is a Flutter SDK and Engine fork for OpenHarmony / HarmonyOS apps, based on the [CPF-Flutter OpenHarmony adaptation](https://gitcode.com/CPF-Flutter/flutter_flutter). It is used by applications such as [Immich OHOS](https://github.com/dgh1818/immich_ohos) and includes changes for HDR images and local pixel color handling.
+
+This is a personally maintained fork. Select `oh-3.47.9-dev-hdr` explicitly; `oh-3.47.9-hdr-upstream-align` is a separate experimental branch. Engine artifacts from different branches or Flutter versions are not interchangeable.
+
+## Get the source
+
+```bash
+git clone --branch oh-3.47.9-dev-hdr https://github.com/dgh1818/flutter_engine_ohos.git
+cd flutter_engine_ohos
+
+git rev-parse HEAD
+```
+
+The repository contains source code, not a complete prebuilt SDK and engine for this branch. The upstream downloads retained below are upstream releases for their respective versions; they do not necessarily include this branch's HDR changes. The string shown by `flutter --version` depends on Git tags and SDK state, so record the source commit and artifact hashes when reproducing a build.
+
+## Prepare the build environment
+
+Prepare Linux or WSL, Git, Python 3, `depot_tools` / `gclient`, and a working OpenHarmony / HarmonyOS SDK with Node.js, ohpm, and hvigor. Add `depot_tools` and the SDK tools to `PATH`, and set `DEVECO_SDK_HOME` for your installation. See the [Engine build guide](engine/README.md) and the upstream development links below for environment and dependency details.
+
+From the repository root, prepare the gclient configuration and sync Engine dependencies:
+
+```bash
+cp engine/scripts/ohos.gclient .gclient
+# Edit .gclient: set url to this GitHub repository and keep deps_file: DEPS_ohos.
+gclient sync
+```
+
+Third-party sources and revisions are selected by `DEPS_ohos` and gclient; individual forks are not required to use this branch. The first sync downloads substantial dependencies and requires access to their configured hosts. After completing the remaining steps in the [Engine build guide](engine/README.md), check that you are using Flutter from this repository:
+
+```bash
+export FLUTTER_OHOS_ROOT="$(pwd)"
+export PATH="$FLUTTER_OHOS_ROOT/bin:$PATH"
+flutter --version
+flutter doctor -v
+```
+
+## Build the OHOS ARM64 release engine
+
+Run these commands from the repository's `engine` directory. Adjust parallelism for available memory; if `FLUTTER_OHOS_BUILD_JOBS` is unset, the build tool uses its default.
+
+```bash
+cd "$FLUTTER_OHOS_ROOT/engine"
+export FLUTTER_OHOS_BUILD_JOBS=3
+./ohos -t release
+```
+
+After a successful build, target artifacts are in `engine/src/out/ohos_release_arm64/` and host tools are in `engine/src/out/host_release/`. To generate the HAR separately after compiling the target and configuring the SDK, ohpm, and hvigor, run:
+
+```bash
+./ohos -n har -t release
+```
+
+Check `ohos_release_arm64/flutter.har`, `libflutter.so`, `flutter_patched_sdk/`, `gen/dart-pkg/sky_engine/`, and the `gen_snapshot` tool for the correct host and target. Run `./ohos --help` for supported build types and architectures. Treat the build as complete only after the command succeeds and its artifacts have been checked.
+
+## Build an app with the local engine
+
+The Flutter framework, Dart / `sky_engine`, patched SDK, host tools, and target tools must match the engine. Replacing only `flutter.har`, or merely naming an FVM directory 3.47.9, does not establish that match. Use the SDK source from this branch and artifacts from the same build. A plain `flutter build hap` may use cached or downloaded artifacts that do not contain this branch's changes.
+
+On the same Linux / WSL host, after setting up the OHOS app build environment, select the local engine as follows:
+
+```bash
+cd /path/to/your_flutter_app
+flutter build hap --release --target-platform ohos-arm64 \
+  --local-engine-src-path="$FLUTTER_OHOS_ROOT/engine/src" \
+  --local-engine=ohos_release_arm64 \
+  --local-engine-host=host_release
+```
+
+Make sure `flutter` resolves to the SDK from this branch. The platform that runs a build tool and the app's target architecture are different concerns: a Windows app build needs a Windows-hosted tool that generates matching OHOS ARM64 AOT output; a Linux `gen_snapshot` cannot be used directly on Windows. See the [Engine build guide](engine/README.md) for build environments and signing.
+
+From the app directory, compare the HAR used by the project with the locally built HAR:
+
+```bash
+sha256sum "$FLUTTER_OHOS_ROOT/engine/src/out/ohos_release_arm64/flutter.har" \
+  ohos/har/flutter.har
+```
+
+To check the engine in the final HAP, compare the SHA-256 of `package/libs/arm64-v8a/libflutter.so` inside the HAR with `libs/arm64-v8a/libflutter.so` inside the HAP. The HAP filename and output path depend on the build and signing configuration.
+
+## HDR APIs and validation
+
+This branch provides `SetHdr.enableHdr`, image dynamic-range policies, and the `ohosColorSpace` parameter for `ImageDescriptor.raw` in `dart:ui`. See [set_hdr.dart](engine/src/flutter/lib/ui/set_hdr.dart) and [painting.dart](engine/src/flutter/lib/ui/painting.dart) for the signatures. For example, in an OHOS app using this SDK:
+
+```dart
+import 'dart:ui' as ui;
+
+void setImageHdrEnabled(bool enabled) {
+  ui.SetHdr.enableHdr(enable_hdr: enabled);
+}
+```
+
+The app must also pass the actual decoded pixel format, color space, and dynamic-range policy. Availability depends on the device, OS, image format, and app configuration. Source code or a successful build alone does not establish that all HDR modes, formats, or visual results have been validated on devices.
+
+## Licenses
+
+See [LICENSE](LICENSE) for the Flutter source license and [PATENT_GRANT](PATENT_GRANT) for Google's additional patent grant. OpenHarmony adaptations and third-party components may have their own license files, such as [LICENSE_KHZG](LICENSE_KHZG). Follow the applicable files and third-party notices when using or distributing the software.
+
+---
+
+## Upstream documentation
+
+The following content is retained from upstream; its download links, version plans, and repository information refer to the upstream projects.
 
 ## Description
 
