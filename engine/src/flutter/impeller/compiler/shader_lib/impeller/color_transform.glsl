@@ -232,7 +232,8 @@ highp vec4 ConvertHdrTexture(highp vec4 sampled,
   highp vec3 working;
   if (transfer == 1) {
     highp vec3 scene = HLGInverseOETF(clamp(color, 0.0, 1.0));
-    working = HLGSceneToWorking203(primaries == 1 ? DisplayP3ToBT2020(scene) : scene);
+    working =
+        HLGSceneToWorking203(primaries == 1 ? DisplayP3ToBT2020(scene) : scene);
   } else {
     working = transfer == 2 ? PQToLinear(clamp(color, 0.0, 1.0))
                             : SRGBToLinear(color);
