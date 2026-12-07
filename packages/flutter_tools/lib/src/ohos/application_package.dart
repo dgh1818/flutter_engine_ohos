@@ -46,7 +46,11 @@ class OhosHap extends ApplicationPackage implements PrebuiltApplicationPackage {
     BuildInfo? buildInfo,
   }) async {
     /// parse the build data
-    final OhosBuildData ohosBuildData = OhosBuildData.parseOhosBuildData(ohosProject, logger);
+    final OhosBuildData ohosBuildData = OhosBuildData.parseOhosBuildData(
+      ohosProject,
+      logger,
+      releaseMode: buildInfo?.mode.isRelease ?? false,
+    );
     final String flavor = getFlavor(ohosProject.getBuildProfileFile(), buildInfo?.flavor);
     String bundleName = ohosBuildData.appInfo!.bundleName;
     final List<dynamic>? products = ohosBuildData.products;
@@ -103,7 +107,11 @@ class OhosBuildData {
     return moduleInfo.moduleList.where((OhosModule e) => e.type == OhosModuleType.shared).toList();
   }
 
-  static OhosBuildData parseOhosBuildData(OhosProject ohosProject, Logger? logger) {
+  static OhosBuildData parseOhosBuildData(
+    OhosProject ohosProject,
+    Logger? logger, {
+    bool releaseMode = false,
+  }) {
     late AppInfo appInfo;
     late ModuleInfo moduleInfo;
     late int apiVersion;
@@ -122,7 +130,7 @@ class OhosBuildData {
     }
 
     try {
-      moduleInfo = ModuleInfo.getModuleInfo(ohosProject);
+      moduleInfo = ModuleInfo.getModuleInfo(ohosProject, releaseMode: releaseMode);
     } on Exception catch (err) {
       throwToolExit('Parse ohos module.json5 error: $err');
     }
@@ -205,8 +213,8 @@ class ModuleInfo {
       entryModule?.srcPath ??
       (moduleList.isNotEmpty ? moduleList.first.srcPath : OHOS_ENTRY_DEFAULT);
 
-  static ModuleInfo getModuleInfo(OhosProject ohosProject) {
-    return ModuleInfo(OhosModule.fromOhosProject(ohosProject));
+  static ModuleInfo getModuleInfo(OhosProject ohosProject, {bool releaseMode = false}) {
+    return ModuleInfo(OhosModule.fromOhosProject(ohosProject, releaseMode: releaseMode));
   }
 }
 
@@ -241,8 +249,24 @@ class OhosModule {
   final String srcPath;
   String flavor;
 
-  static List<OhosModule> fromOhosProject(OhosProject ohosProject) {
+  static List<OhosModule> fromOhosProject(OhosProject ohosProject, {bool releaseMode = false}) {
     final modulePathSet = <String>{};
+    final File flutterPluginsDependenciesFile = ohosProject.parent.flutterPluginsDependenciesFile;
+    final List<Map<String, dynamic>> plugins;
+    if (flutterPluginsDependenciesFile.existsSync()) {
+      final pluginInfo =
+          jsonDecode(flutterPluginsDependenciesFile.readAsStringSync()) as Map<String, dynamic>?;
+      final platformPlugins = pluginInfo?['plugins'] as Map<String, dynamic>?;
+      plugins = (platformPlugins?['ohos'] as List<dynamic>? ?? <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+    } else {
+      plugins = <Map<String, dynamic>>[];
+    }
+    final devNames = plugins
+        .where((plugin) => plugin['dev_dependency'] == true)
+        .map((plugin) => plugin['name'])
+        .toSet();
     // build-profile.json5:modules
     final File buildProfileFile = ohosProject.ohosRoot.childFile('build-profile.json5');
     if (!buildProfileFile.existsSync()) {
@@ -251,22 +275,19 @@ class OhosModule {
     final buildProfile = JSON5.parse(buildProfileFile.readAsStringSync()) as Map<String, dynamic>;
     for (final dynamic e in buildProfile['modules'] as List<dynamic>) {
       final module = e as Map<String, dynamic>;
+      if (releaseMode && devNames.contains(module['name'])) {
+        continue;
+      }
       final srcPath = module['srcPath'] as String;
       modulePathSet.add(globals.fs.path.join(ohosProject.ohosRoot.path, srcPath));
     }
     // flutter plugin
-    final File flutterPluginsDependenciesFile = ohosProject.parent.flutterPluginsDependenciesFile;
-    if (flutterPluginsDependenciesFile.existsSync()) {
-      final String pluginFileContent = flutterPluginsDependenciesFile.readAsStringSync();
-      final pluginInfo = jsonDecode(pluginFileContent) as Map<String, dynamic>?;
-      final platformPlugins = pluginInfo?['plugins'] as Map<String, dynamic>?;
-      (platformPlugins?['ohos'] as List<dynamic>?)
-          ?.whereType<Map<String, dynamic>>()
-          .where((Map<String, dynamic> plugin) => plugin['native_build'] != false)
-          .forEach((Map<String, dynamic> plugin) {
-            modulePathSet.add(globals.fs.path.join('${plugin['path']}', 'ohos'));
-          });
-    }
+    plugins
+        .where(
+          (plugin) =>
+              plugin['native_build'] != false && (!releaseMode || plugin['dev_dependency'] != true),
+        )
+        .forEach((plugin) => modulePathSet.add(globals.fs.path.join('${plugin['path']}', 'ohos')));
     // flutter_module
     if (ohosProject.isModule) {
       modulePathSet.add(ohosProject.ephemeralDirectory.childDirectory('flutter_module').path);

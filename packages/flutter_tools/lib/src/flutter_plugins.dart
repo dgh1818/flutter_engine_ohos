@@ -1514,7 +1514,7 @@ Future<void> injectPlugins(
     );
   }
   if (ohosPlatform) {
-    await _writeOhosPluginRegistrant(project, plugins);
+    await _writeOhosPluginRegistrant(project, filteredPlugins);
   }
   if (iosPlatform || macOSPlatform) {
     // iOS and macOS doesn't yet support filtering out dev dependencies.

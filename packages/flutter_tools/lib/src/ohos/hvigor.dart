@@ -419,10 +419,10 @@ class OhosHvigorBuilder implements OhosBuilder {
 
   final OhosDartBuilder _ohosDartBuilder;
 
-  void parseData(FlutterProject flutterProject, Logger? logger) {
+  void parseData(FlutterProject flutterProject, Logger? logger, {bool releaseMode = false}) {
     ohosProject = flutterProject.ohos;
     ohosRootPath = ohosProject.ohosRoot.path;
-    ohosBuildData = OhosBuildData.parseOhosBuildData(ohosProject, logger);
+    ohosBuildData = OhosBuildData.parseOhosBuildData(ohosProject, logger, releaseMode: releaseMode);
   }
 
   /// build hap
@@ -448,7 +448,7 @@ class OhosHvigorBuilder implements OhosBuilder {
     final Status status = _logger.startProgress('Running Hvigor task assembleHap...');
     updateLocalProperties(project: project, buildInfo: ohosBuildInfo.buildInfo);
 
-    parseData(project, _logger);
+    parseData(project, _logger, releaseMode: ohosBuildInfo.buildInfo.mode.isRelease);
 
     if (ohosBuildInfo.enableImpellerFlag != null) {
       await setImpellerEnableFlag(ohosProject, ohosBuildInfo);
@@ -527,7 +527,7 @@ class OhosHvigorBuilder implements OhosBuilder {
 
     updateLocalProperties(project: project, buildInfo: ohosBuildInfo.buildInfo);
 
-    parseData(project, _logger);
+    parseData(project, _logger, releaseMode: ohosBuildInfo.buildInfo.mode.isRelease);
 
     if (ohosBuildInfo.enableImpellerFlag != null) {
       await setImpellerEnableFlag(ohosProject, ohosBuildInfo);
@@ -620,7 +620,7 @@ class OhosHvigorBuilder implements OhosBuilder {
     final Status status = _logger.startProgress('Running Hvigor task assembleApp...');
     updateLocalProperties(project: project, buildInfo: ohosBuildInfo.buildInfo);
 
-    parseData(project, _logger);
+    parseData(project, _logger, releaseMode: ohosBuildInfo.buildInfo.mode.isRelease);
 
     if (ohosBuildInfo.enableImpellerFlag != null) {
       await setImpellerEnableFlag(ohosProject, ohosBuildInfo);

@@ -176,7 +176,14 @@ void main() {
         ..generatedPluginCmakeFile = linuxManagedDirectory.childFile('generated_plugins.mk')
         ..exists = false;
 
-      final OhosProject ohosProject = FakeOhosProject();
+      final OhosProject ohosProject = FakeOhosProject()
+        ..managedDirectory = flutterProject.directory
+            .childDirectory('ohos')
+            .childDirectory('entry')
+            .childDirectory('src')
+            .childDirectory('main')
+            .childDirectory('ets')
+            .childDirectory('plugins');
       flutterProject.ohos = ohosProject;
     }
 
@@ -495,9 +502,9 @@ dependencies:
             'bad_plugin',
           ]);
           // Write bytes that are not valid UTF-8, so readAsString throws a FileSystemException.
-          pluginDirs[1].childFile('pubspec.yaml').writeAsBytesSync(
-            Uint8List.fromList(<int>[0xff, 0xfe, 0xfd]),
-          );
+          pluginDirs[1]
+              .childFile('pubspec.yaml')
+              .writeAsBytesSync(Uint8List.fromList(<int>[0xff, 0xfe, 0xfd]));
 
           // The tool must not crash when a plugin's pubspec.yaml cannot be read.
           final Future<List<Plugin>> pluginsFuture = findPlugins(flutterProject);
@@ -2545,6 +2552,40 @@ platforms:
       // Fake pub to override dev dependencies of flutterProject.
 
       testUsingContext(
+        'excludes dev dependencies from OHOS release plugin registrant',
+        () async {
+          createPlugin(
+            name: 'regular_plugin',
+            platforms: const <String, _PluginPlatformInfo>{
+              'ohos': _PluginPlatformInfo(pluginClass: 'RegularPlugin'),
+            },
+          );
+          createPlugin(
+            name: testPluginName,
+            platforms: const <String, _PluginPlatformInfo>{
+              'ohos': _PluginPlatformInfo(pluginClass: 'TestPlugin'),
+            },
+            isDevDependency: true,
+          );
+
+          final File registrant = flutterProject.ohos.managedDirectory.childFile(
+            'GeneratedPluginRegistrant.ets',
+          );
+          for (final bool releaseMode in <bool>[false, true, false]) {
+            await injectPlugins(flutterProject, ohosPlatform: true, releaseMode: releaseMode);
+            final String content = registrant.readAsStringSync();
+            expect(content, contains('RegularPlugin'));
+            expect(content.contains('TestPlugin'), !releaseMode);
+          }
+        },
+        overrides: <Type, Generator>{
+          FileSystem: () => fs,
+          ProcessManager: () => FakeProcessManager.any(),
+          Pub: () => const ThrowingPub(),
+        },
+      );
+
+      testUsingContext(
         'excludes dev dependencies from Android plugin registrant',
         () async {
           final Directory pluginDir = createPlugin(
@@ -3476,6 +3517,9 @@ class FakeLinuxProject extends Fake implements LinuxProject {
 class FakeOhosProject extends Fake implements OhosProject {
   @override
   String pluginConfigKey = 'ohos';
+
+  @override
+  late Directory managedDirectory;
 
   bool exists = false;
 
