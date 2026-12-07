@@ -2571,7 +2571,7 @@ platforms:
           final File registrant = flutterProject.ohos.managedDirectory.childFile(
             'GeneratedPluginRegistrant.ets',
           );
-          for (final bool releaseMode in <bool>[false, true, false]) {
+          for (final releaseMode in <bool>[false, true, false]) {
             await injectPlugins(flutterProject, ohosPlatform: true, releaseMode: releaseMode);
             final String content = registrant.readAsStringSync();
             expect(content, contains('RegularPlugin'));

@@ -263,7 +263,7 @@ class OhosModule {
     } else {
       plugins = <Map<String, dynamic>>[];
     }
-    final devNames = plugins
+    final Set<dynamic> devNames = plugins
         .where((plugin) => plugin['dev_dependency'] == true)
         .map((plugin) => plugin['name'])
         .toSet();

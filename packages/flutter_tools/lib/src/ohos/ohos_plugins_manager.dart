@@ -39,12 +39,12 @@ Future<void> checkOhosPluginsDependencies(
   final dependencies = config['dependencies'] as Map<String, dynamic>;
   dependencies['@ohos/flutter_ohos'] = 'har/flutter.har';
   if (releaseMode) {
-    for (final plugin in plugins.where((Plugin p) => p.isDevDependency)) {
+    for (final Plugin plugin in plugins.where((Plugin p) => p.isDevDependency)) {
       dependencies.remove(plugin.name);
     }
   }
   final removeList = <String>[];
-  for (final plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
+  for (final Plugin plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
     for (final String key in dependencies.keys) {
       if (key.startsWith('@ohos') && key.contains(plugin.name)) {
         removeList.add(key);
@@ -90,7 +90,7 @@ Future<void> addPluginsModules(FlutterProject flutterProject, {bool releaseMode 
   final buildProfile = JSON5.parse(packageConfig) as Map<String, dynamic>;
   final List<Map<dynamic, dynamic>> modules = (buildProfile['modules'] as List<dynamic>).cast();
   if (releaseMode) {
-    final devNames = plugins
+    final Set<String> devNames = plugins
         .where((Plugin p) => p.isDevDependency)
         .map((Plugin p) => p.name)
         .toSet();
@@ -99,7 +99,7 @@ Future<void> addPluginsModules(FlutterProject flutterProject, {bool releaseMode 
   final modulesMap = Map<String, dynamic>.fromEntries(
     modules.map((e) => MapEntry(e['name'] as String, e)),
   );
-  for (final plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
+  for (final Plugin plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
     if (modulesMap.containsKey(plugin.name)) {
       continue;
     }
@@ -142,11 +142,11 @@ Future<void> addFlutterModuleAndPluginsSrcOverrides(
   final Map<String, dynamic> overrides =
       config['overrides'] as Map<String, dynamic>? ?? <String, dynamic>{};
   if (releaseMode) {
-    for (final plugin in plugins.where((Plugin p) => p.isDevDependency)) {
+    for (final Plugin plugin in plugins.where((Plugin p) => p.isDevDependency)) {
       overrides.remove(plugin.name);
     }
   }
-  for (final plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
+  for (final Plugin plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
     overrides[plugin.name] = _relative(
       globals.fs.path.join(plugin.path, OhosPlugin.kConfigKey),
       flutterProject.ohos.ohosRoot.path,
@@ -217,14 +217,14 @@ Future<void> addFlutterModuleAndPluginsOverrides(
   final Map<String, dynamic> overrides =
       config['overrides'] as Map<String, dynamic>? ?? <String, dynamic>{};
   if (releaseMode) {
-    for (final plugin in plugins.where((Plugin p) => p.isDevDependency)) {
+    for (final Plugin plugin in plugins.where((Plugin p) => p.isDevDependency)) {
       overrides.remove(plugin.name);
     }
   }
   final SettingsFile settings = flutterProject.ohos.settings;
   final useAbsolutePathOfHar = settings.values[kUseAbsolutePathOfHar] == 'true';
 
-  for (final plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
+  for (final Plugin plugin in plugins.where((Plugin p) => !releaseMode || !p.isDevDependency)) {
     final String absolutePath = globals.fs.path.join(
       flutterProject.ohos.ohosRoot.path,
       'har/${plugin.name}.har',
