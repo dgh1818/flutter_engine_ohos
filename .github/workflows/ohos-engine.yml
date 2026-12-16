@@ -1,0 +1,122 @@
+name: OHOS ARM64 release
+run-name: ohos-${{ inputs.ticket || github.run_id }}-${{ inputs.mode || 'cloud' }}
+on:
+  push:
+    branches: [oh-3.47.9-dev-hdr]
+    paths: ['.github/workflows/ohos-engine.yml', '.github/ohos-ci/**']
+  workflow_dispatch:
+    inputs:
+      ticket:
+        description: CLI correlation ID
+        required: true
+        default: manual
+        type: string
+      mode:
+        description: HDR tests only or full release
+        type: choice
+        default: cloud
+        options: [cloud, check]
+      patches:
+        description: Apply only to the temporary engine checkout
+        type: choice
+        default: none
+        options: [none, hdr, both]
+      hdr_data:
+        description: Optional base64 HDR test fixture via CLI
+        type: string
+        required: false
+      ai_data:
+        description: Optional base64 AI test fixture via CLI
+        type: string
+        required: false
+      jobs:
+        description: Compile parallelism (1-64)
+        type: string
+        default: '3'
+permissions:
+  contents: read
+env:
+  SOURCE_SHA: ${{ github.sha }}
+  SOURCE_REPO: ${{ github.repository }}
+  TEST_SHA: e372300576407928987cefd2ffbb2a5b6afd21eb
+  MODE: ${{ inputs.mode || 'cloud' }}
+  PATCHES: ${{ inputs.patches || 'none' }}
+  FLUTTER_OHOS_BUILD_JOBS: ${{ inputs.jobs || '3' }}
+  DEPOT_TOOLS_UPDATE: '0'
+defaults:
+  run:
+    shell: bash
+    working-directory: .github/ohos-ci
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ohos-ci]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ohos-ci
+      - name: Validate optional patch inputs
+        env:
+          HDR_DATA: ${{ inputs.hdr_data }}
+          AI_DATA: ${{ inputs.ai_data }}
+        run: bash ci/patches.sh
+      - name: HDR shader and patch tests (pinned baseline)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-numpy libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri g++
+          bash ci/check.sh
+          python3 ci/selftest.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: tests-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: .github/ohos-ci/results/
+          retention-days: 5
+  engine:
+    needs: check
+    if: inputs.mode != 'check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    concurrency:
+      group: ohos-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ohos-ci
+      - name: Validate optional patch inputs
+        env:
+          HDR_DATA: ${{ inputs.hdr_data }}
+          AI_DATA: ${{ inputs.ai_data }}
+        run: bash ci/patches.sh
+      - name: Prepare GitHub-hosted Ubuntu
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: bash ci/ubuntu.sh
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '20'
+          package-manager-cache: false
+      - name: Download and verify HarmonyOS CLI
+        run: bash ci/sdk.sh
+      - name: Sync dependencies, build engine, host and HAR
+        run: bash ci/build.sh
+      - name: Publish verified release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: engine-${{ github.run_id }}-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: .github/ohos-ci/dist/
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+      - name: Record capacity on failure
+        if: failure()
+        run: |
+          df -h /
+          free -h
+          echo "See the first failing step in the Actions log." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -eo pipefail
+root=$PWD
+jobs=$FLUTTER_OHOS_BUILD_JOBS
+[[ $jobs =~ ^([1-9]|[1-5][0-9]|6[0-4])$ && $(uname -sm) == 'Linux x86_64' ]]
+[[ $MODE == cloud ]]
+export JAVA_HOME="${JAVA_HOME_17_X64:?}"
+export PATH="$JAVA_HOME/bin:$PATH"
+tools=${OHOS_TOOLS:?}
+tmp=$(mktemp -d "$RUNNER_TEMP/engine.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+src=$tmp/flutter
+df -h "$tmp"
+export DEPOT_TOOLS_UPDATE=0
+git clone --no-checkout --filter=blob:none https://chromium.googlesource.com/chromium/tools/depot_tools.git "$tmp/depot_tools"
+git -C "$tmp/depot_tools" checkout --detach 580b4ff3f5cd0dcaa2eacda28cefe0f45320e8f7
+export PATH="$tmp/depot_tools:$PATH"
+
+git init -q "$src"
+git -C "$src" remote add origin "https://github.com/$SOURCE_REPO.git"
+git -C "$src" fetch --depth=1 origin "$SOURCE_SHA"
+git -C "$src" checkout --detach FETCH_HEAD
+set -u
+export FLUTTER_OHOS_ROOT="$src" FLUTTER_OHOS_BUILD_JOBS="$jobs"
+export DEVECO_SDK_HOME="$tools/sdk"
+export OHOS_NDK_HOME="$DEVECO_SDK_HOME/default/openharmony/native"
+export PATH="$tools/bin:$tools/hvigor/bin:$tools/ohpm/bin:$tools/tool/node/bin:$tools/node/bin:$src/bin:$PATH"
+hash -r
+[[ $(command -v hvigorw) == "$tools/"* ]]
+for cmd in node ohpm hvigorw java ninja gclient; do command -v "$cmd"; done
+node --version
+java -version
+touch "$HOME/.npmrc"
+npm config set registry https://repo.huaweicloud.com/repository/npm/
+npm config set @ohos:registry https://repo.harmonyos.com/npm/
+npm config set @huawei:registry https://repo.harmonyos.com/npm/
+ohpm config set registry https://ohpm.openharmony.cn/ohpm/
+ohpm --version
+test -x "$OHOS_NDK_HOME/llvm/bin/clang"
+test -d "$OHOS_NDK_HOME/sysroot"
+if [[ ! -x $DEVECO_SDK_HOME/default/hms/native/BiSheng/bin/clang ]]; then
+  echo 'Required BiSheng clang missing from SDK' >&2
+  exit 1
+fi
+cd "$src"
+[[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
+if [[ $MODE == cloud ]]; then
+  sed "s|https://gitcode.com/openharmony-tpc/flutter_flutter.git|https://github.com/$SOURCE_REPO.git|" engine/scripts/ohos.gclient >.gclient
+  echo >>.gclient
+  echo 'solutions[0]["custom_vars"] = {"download_fuchsia_deps": False, "setup_githooks": False}' >>.gclient
+  grep -q 'DEPS_ohos' .gclient
+  grep -Fq "$SOURCE_REPO" .gclient
+  df -h .
+  gclient sync --no-history -j "$jobs"
+  df -h .
+  [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
+  if [[ $PATCHES != none ]]; then sha256sum -c "$root/ci/sources.sha256"; fi
+  for f in engine/src/flutter/tools/gn engine/src/.gn; do
+    if grep -q vpython3 "$f"; then sed -i 's/vpython3/python3/g' "$f"; fi
+  done
+  (cd engine/src; python3 ./flutter/tools/pub_get_offline.py)
+  case "$PATCHES" in
+    none) ;;
+    hdr|both)
+      git apply --check "$root/tests/ohos-hdr.patch"
+      git apply "$root/tests/ohos-hdr.patch"
+      if [[ $PATCHES == both ]]; then
+        git apply --check "$root/tests/ai-source.patch"
+        git apply "$root/tests/ai-source.patch"
+      fi ;;
+    *) exit 2 ;;
+  esac
+fi
+git diff --binary HEAD -- engine/src/.gn engine/src/flutter/tools/gn >"$tmp/engine.diff"
+if [[ $PATCHES != none ]]; then
+  sha256sum "$root/tests/"*.patch | sed 's|  .*/|  |' >"$tmp/patch-hashes.txt"
+fi
+cd "$src/engine"
+( cd src/flutter/shell/platform/ohos/flutter_embedding && ohpm install )
+start=$(date +%s)
+echo "::notice::Starting OHOS ARM64 target and Linux host at $SOURCE_SHA"
+./ohos -t release
+export PATH="$tools/bin:$tools/hvigor/bin:$PATH"
+hash -r
+har_start=$(date +%s)
+echo "::notice::Building HAR"
+./ohos -n har -t release
+[[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
+mkdir "$root/dist"
+if [[ $PATCHES != none ]]; then cp "$tmp/patch-hashes.txt" "$root/dist/"; fi
+cp "$tmp/engine.diff" "$root/dist/engine.diff"
+python3 "$root/ci/verify.py" "$PWD/src/out" "$root/dist" "$start" "$har_start"

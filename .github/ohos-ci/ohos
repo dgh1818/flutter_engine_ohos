@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=dgh1818/flutter_engine_ohos
+branch=oh-3.47.9-dev-hdr
+workflow=ohos-engine.yml
+op=${1:-help}
+case "$op" in
+  check|cloud)
+    patches=${2:-none}
+    jobs=${3:-3}
+    case "$op:$patches" in check:none|cloud:none|cloud:hdr|cloud:both) ;; *) exit 2;; esac
+    [[ $jobs =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || exit 2
+    ticket=$(python3 -c 'import uuid;print(uuid.uuid4().hex[:16])')
+    args=()
+    if [[ $patches != none ]]; then
+      dir=${4:-.}
+      args+=(-f "hdr_data=$(base64 <"$dir/ohos-hdr.patch" | tr -d '\n')")
+      if [[ $patches == both ]]; then
+        args+=(-f "ai_data=$(base64 <"$dir/ai-source.patch" | tr -d '\n')")
+      fi
+    fi
+    gh workflow run "$workflow" -R "$repo" --ref "$branch" -f ticket="$ticket" -f mode="$op" -f patches="$patches" -f jobs="$jobs" "${args[@]}"
+    id=
+    for attempt in {1..45}; do
+      id=$(gh api "repos/$repo/actions/workflows/$workflow/runs?event=workflow_dispatch&per_page=50" --jq ".workflow_runs[] | select(.display_title == \"ohos-$ticket-$op\") | .id" || true)
+      [[ $id =~ ^[0-9]+$ ]] && break
+      sleep 4
+    done
+    [[ $id =~ ^[0-9]+$ ]] || { echo "Dispatch accepted, find ohos-$ticket-$op in Actions. Do not dispatch twice."; exit 1; }
+    echo "https://github.com/$repo/actions/runs/$id"
+    ;;
+  watch|download|logs) id=${2:?run ID required}; [[ $id =~ ^[0-9]+$ ]] || exit 2 ;;
+  list) exec gh run list -R "$repo" -w "$workflow" -L 12 ;;
+  *) echo 'bash ohos check | cloud [none|hdr|both] [jobs] [patch-dir] | list | watch ID | logs ID | download ID'; exit 0 ;;
+esac
+if [[ $op == logs ]]; then exec gh run view "$id" -R "$repo" --log-failed; fi
+if [[ $op != download ]]; then
+  if ! gh run watch "$id" -R "$repo" --exit-status --interval 15; then
+    gh run view "$id" -R "$repo" --log-failed || true
+    exit 1
+  fi
+fi
+attempt=$(gh api "repos/$repo/actions/runs/$id" --jq .run_attempt)
+[[ $attempt =~ ^[0-9]+$ ]]
+out="ohos-$id-$attempt"
+mkdir "$out"
+gh run download "$id" -R "$repo" -p "*-$id-$attempt" --dir "$out"
+sum=$(find "$out" -name SHA256SUMS -print -quit)
+if [[ -n $sum ]]; then
+  (cd "$(dirname "$sum")"; sha256sum -c SHA256SUMS)
+elif [[ $op == cloud ]]; then
+  echo 'Missing release manifest' >&2
+  exit 1
+fi
+echo "$PWD/$out"
