@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-case "$MODE:$PATCHES" in check:none|cloud:none|cloud:hdr|cloud:both) ;; *) exit 2;; esac
+case "$MODE:$PATCHES" in check:none|check:hdr|check:both|cloud:none|cloud:hdr|cloud:both) ;; *) exit 2;; esac
 [[ $FLUTTER_OHOS_BUILD_JOBS =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]]
 root=$PWD
 tmp=$(mktemp -d)

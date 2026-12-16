@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
+stage() {
+  if [[ -n $2 ]]; then
+    printf '%s' "$2" | base64 -d >"tests/$1.patch"
+  else
+    cp "patches/$1.patch" "tests/$1.patch"
+  fi
+}
 case "$PATCHES" in
   none) exit 0 ;;
-  hdr|both) printf '%s' "$HDR_DATA" | base64 -d >tests/ohos-hdr.patch ;;
+  hdr|both) stage ohos-hdr "${HDR_DATA:-}" ;;
   *) exit 2 ;;
 esac
 if [[ $PATCHES == both ]]; then
-  printf '%s' "$AI_DATA" | base64 -d >tests/ai-source.patch
+  stage ai-source "${AI_DATA:-}"
   sha256sum -c ci/patches.sha256
 else
   grep -F 'tests/ohos-hdr.patch' ci/patches.sha256 | sha256sum -c -

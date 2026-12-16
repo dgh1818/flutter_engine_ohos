@@ -6,13 +6,13 @@ workflow=ohos-engine.yml
 op=${1:-help}
 case "$op" in
   check|cloud)
-    patches=${2:-none}
+    patches=${2:-both}
     jobs=${3:-3}
-    case "$op:$patches" in check:none|cloud:none|cloud:hdr|cloud:both) ;; *) exit 2;; esac
+    case "$op:$patches" in check:none|check:hdr|check:both|cloud:none|cloud:hdr|cloud:both) ;; *) exit 2;; esac
     [[ $jobs =~ ^([1-9]|[1-5][0-9]|6[0-4])$ ]] || exit 2
     ticket=$(python3 -c 'import uuid;print(uuid.uuid4().hex[:16])')
     args=()
-    if [[ $patches != none ]]; then
+    if [[ $patches != none && -n ${4:-} ]]; then
       dir=${4:-.}
       args+=(-f "hdr_data=$(base64 <"$dir/ohos-hdr.patch" | tr -d '\n')")
       if [[ $patches == both ]]; then
@@ -31,7 +31,7 @@ case "$op" in
     ;;
   watch|download|logs) id=${2:?run ID required}; [[ $id =~ ^[0-9]+$ ]] || exit 2 ;;
   list) exec gh run list -R "$repo" -w "$workflow" -L 12 ;;
-  *) echo 'bash ohos check | cloud [none|hdr|both] [jobs] [patch-dir] | list | watch ID | logs ID | download ID'; exit 0 ;;
+  *) echo 'bash ohos {check|cloud} [none|hdr|both] [jobs] [patch-dir] | list | watch ID | logs ID | download ID'; exit 0 ;;
 esac
 if [[ $op == logs ]]; then exec gh run view "$id" -R "$repo" --log-failed; fi
 if [[ $op != download ]]; then

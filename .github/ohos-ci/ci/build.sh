@@ -7,7 +7,8 @@ jobs=$FLUTTER_OHOS_BUILD_JOBS
 export JAVA_HOME="${JAVA_HOME_17_X64:?}"
 export PATH="$JAVA_HOME/bin:$PATH"
 tools=${OHOS_TOOLS:?}
-tmp=$(mktemp -d "$RUNNER_TEMP/engine.XXXXXXXX")
+tmp="${RUNNER_TEMP:?}/ohos-engine"
+mkdir "$tmp"
 trap 'rm -rf -- "$tmp"' EXIT
 src=$tmp/flutter
 df -h "$tmp"
@@ -94,12 +95,16 @@ cd "$src/engine"
 ( cd src/flutter/shell/platform/ohos/flutter_embedding && ohpm install )
 start=$(date +%s)
 echo "::notice::Starting OHOS ARM64 target and Linux host at $SOURCE_SHA"
-./ohos -t release
+export CCACHE_DIR="${RUNNER_TEMP:?}/ohos-ccache"
+export CCACHE_MAXSIZE=6G CCACHE_COMPILERCHECK=content
+mkdir -p "$CCACHE_DIR"
+ccache --zero-stats
+./ohos -t release --use-ccache
 export PATH="$tools/bin:$tools/hvigor/bin:$PATH"
 hash -r
 har_start=$(date +%s)
 echo "::notice::Building HAR"
-./ohos -n har -t release
+./ohos -n har -t release --use-ccache
 [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
 mkdir "$root/dist"
 if [[ $PATCHES != none ]]; then cp "$tmp/patch-hashes.txt" "$root/dist/"; fi

@@ -9,7 +9,7 @@ fi
 sudo apt-get update
 sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
   git curl ca-certificates unzip zip xz-utils zstd python3 python3-venv python3-pip \
-  pkg-config ninja-build g++-multilib build-essential clang cmake openjdk-17-jdk-headless \
+  pkg-config ccache ninja-build g++-multilib build-essential clang cmake openjdk-17-jdk-headless \
   libgtk-3-dev libx11-dev libgl1-mesa-dev libfontconfig1-dev libfreetype-dev \
   libasound2-dev libssl-dev libcurl4-openssl-dev liblzma-dev libxml2-dev \
   libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev libxkbcommon-dev \

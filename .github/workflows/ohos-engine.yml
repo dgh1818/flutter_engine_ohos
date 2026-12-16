@@ -19,7 +19,7 @@ on:
       patches:
         description: Apply only to the temporary engine checkout
         type: choice
-        default: none
+        default: both
         options: [none, hdr, both]
       hdr_data:
         description: Optional base64 HDR test fixture via CLI
@@ -40,7 +40,7 @@ env:
   SOURCE_REPO: ${{ github.repository }}
   TEST_SHA: e372300576407928987cefd2ffbb2a5b6afd21eb
   MODE: ${{ inputs.mode || 'cloud' }}
-  PATCHES: ${{ inputs.patches || 'none' }}
+  PATCHES: ${{ inputs.patches || 'both' }}
   FLUTTER_OHOS_BUILD_JOBS: ${{ inputs.jobs || '3' }}
   DEPOT_TOOLS_UPDATE: '0'
 defaults:
@@ -57,7 +57,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/ohos-ci
-      - name: Validate optional patch inputs
+      - name: Stage and verify selected patches
         env:
           HDR_DATA: ${{ inputs.hdr_data }}
           AI_DATA: ${{ inputs.ai_data }}
@@ -88,7 +88,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/ohos-ci
-      - name: Validate optional patch inputs
+      - name: Stage and verify selected patches
         env:
           HDR_DATA: ${{ inputs.hdr_data }}
           AI_DATA: ${{ inputs.ai_data }}
@@ -103,8 +103,30 @@ jobs:
           package-manager-cache: false
       - name: Download and verify HarmonyOS CLI
         run: bash ci/sdk.sh
+      - name: Restore compiler cache
+        id: compiler
+        continue-on-error: true
+        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
+        with:
+          path: ${{ runner.temp }}/ohos-ccache
+          key: ohos-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ohos-ci/ci/sdk.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ohos-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ohos-ci/ci/sdk.sh') }}-
       - name: Sync dependencies, build engine, host and HAR
         run: bash ci/build.sh
+      - name: Report compiler hits and misses
+        if: always()
+        continue-on-error: true
+        run: |
+          export CCACHE_DIR="$RUNNER_TEMP/ohos-ccache" CCACHE_MAXSIZE=6G
+          if [[ -d $CCACHE_DIR ]]; then
+            {
+              echo '### C/C++ compiler cache'
+              echo '```'
+              ccache --show-stats
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Publish verified release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -112,8 +134,15 @@ jobs:
           include-hidden-files: true
           path: .github/ohos-ci/dist/
           if-no-files-found: error
-          retention-days: 5
+          retention-days: 90
           compression-level: 0
+      - name: Save compiler cache for the next build
+        if: success() && steps.compiler.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
+        with:
+          path: ${{ runner.temp }}/ohos-ccache
+          key: ${{ steps.compiler.outputs.cache-primary-key }}
       - name: Record capacity on failure
         if: failure()
         run: |

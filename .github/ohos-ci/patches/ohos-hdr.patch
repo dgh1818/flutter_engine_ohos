@@ -1,0 +1,264 @@
+diff --git a/engine/src/flutter/impeller/compiler/shader_lib/impeller/color_transform.glsl b/engine/src/flutter/impeller/compiler/shader_lib/impeller/color_transform.glsl
+index 7a887c1..1c9cac7 100644
+--- a/engine/src/flutter/impeller/compiler/shader_lib/impeller/color_transform.glsl
++++ b/engine/src/flutter/impeller/compiler/shader_lib/impeller/color_transform.glsl
+@@ -234,6 +234,10 @@ highp vec4 ConvertHdrTexture(highp vec4 sampled,
+     highp vec3 scene = HLGInverseOETF(clamp(color, 0.0, 1.0));
+     working =
+         HLGSceneToWorking203(primaries == 1 ? DisplayP3ToBT2020(scene) : scene);
++  } else if (transfer == 3) {
++    working = primaries == 1 ? DisplayP3ToBT2020(color) : BT709ToBT2020(color);
++  } else if (transfer == 4) {
++    working = color;
+   } else {
+     working = transfer == 2 ? PQToLinear(clamp(color, 0.0, 1.0))
+                             : SRGBToLinear(color);
+@@ -247,7 +251,7 @@ highp vec4 ConvertHdrTexture(highp vec4 sampled,
+   if (output_mode == 1) {
+     color = Working203ToHLG(working);
+   } else {
+-    if (output_mode == 0 && transfer != 0) {
++    if (output_mode == 0 && (transfer == 1 || transfer == 2)) {
+       // Soft shoulder in 203-nit units; preserve midtones and avoid clipping
+       // all HDR highlights to the same SDR white.
+       highp float luminance = max(dot(working, kBT2020Luma), 0.0);
+@@ -261,6 +265,10 @@ highp vec4 ConvertHdrTexture(highp vec4 sampled,
+                                   ? BT2020ToDisplayP3(working)
+                                   : BT2020ToBT709(working);
+     color = LinearToSRGB(linear_color);
++    // Clip before premultiplication on bounded SDR targets only.
++    if (output_mode == 0 && target_color_space != 1) {
++      color = clamp(color, 0.0, 1.0);
++    }
+   }
+   alpha *= opacity;
+   return vec4(color * alpha, alpha);
+diff --git a/engine/src/flutter/impeller/core/texture_descriptor.h b/engine/src/flutter/impeller/core/texture_descriptor.h
+index a4c0494..6b7b981 100644
+--- a/engine/src/flutter/impeller/core/texture_descriptor.h
++++ b/engine/src/flutter/impeller/core/texture_descriptor.h
+@@ -23,9 +23,13 @@ enum class TextureColorSpace {
+   kBT2020HLG,
+   kDisplayP3PQ,
+   kDisplayP3HLG,
++  kLinearP3,
++  kLinearSRGB,
++  kLinearBT2020,
+ };
+ 
+-// Shader transfer values: 0 = SDR/sRGB, 1 = HLG, 2 = PQ.
++// Shader transfer values: 0 = SDR/sRGB, 1 = HLG, 2 = PQ, 3 = linear P3/709,
++// 4 = linear BT.2020.
+ inline int32_t TextureTransfer(TextureColorSpace color_space) {
+   switch (color_space) {
+     case TextureColorSpace::kHLG:
+@@ -36,13 +40,19 @@ inline int32_t TextureTransfer(TextureColorSpace color_space) {
+     case TextureColorSpace::kBT2020PQ:
+     case TextureColorSpace::kDisplayP3PQ:
+       return 2;
++    case TextureColorSpace::kLinearP3:
++    case TextureColorSpace::kLinearSRGB:
++      return 3;
++    case TextureColorSpace::kLinearBT2020:
++      return 4;
+     default:
+       return 0;
+   }
+ }
+ 
+ inline bool TextureUsesDisplayP3(TextureColorSpace color_space) {
+-  return color_space == TextureColorSpace::kDisplayP3 ||
++  return color_space == TextureColorSpace::kLinearP3 ||
++         color_space == TextureColorSpace::kDisplayP3 ||
+          color_space == TextureColorSpace::kDisplayP3HLG ||
+          color_space == TextureColorSpace::kDisplayP3PQ;
+ }
+@@ -79,7 +89,7 @@ struct TextureDescriptor {
+   size_t mip_count = 1u;  // Size::MipCount is usually appropriate.
+   TextureUsageMask usage = TextureUsage::kShaderRead;
+   TextureColorSpace color_space = TextureColorSpace::kSRGB;
+-  // True only when RGB samples still use 10-bit limited-range coding.
++  // True only when RGB samples still use 8- or 10-bit limited-range coding.
+   bool color_range_limited = false;
+   SampleCount sample_count = SampleCount::kCount1;
+   CompressionType compression_type = CompressionType::kLossless;
+diff --git a/engine/src/flutter/impeller/entity/shaders/texture_fill.frag b/engine/src/flutter/impeller/entity/shaders/texture_fill.frag
+index a014915..4d4b4a1 100644
+--- a/engine/src/flutter/impeller/entity/shaders/texture_fill.frag
++++ b/engine/src/flutter/impeller/entity/shaders/texture_fill.frag
+@@ -14,7 +14,8 @@ uniform f16sampler2D texture_sampler;
+ uniform FragInfo {
+   float alpha;
+   // Source transfer of the texture (ImageColorMetadata.transfer):
+-  // 0 = sRGB (SDR_DisplayP3 default), 1 = HLG, 2 = PQ.
++  // 0 = sRGB (SDR_DisplayP3 default), 1 = HLG, 2 = PQ, 3 = linear P3/709,
++  // 4 = linear BT.2020.
+   int source_transfer;
+   // Output composition mode (per-surface OutputColorProfile.mode):
+   // 0 = SDR, 1 = HLG presentation, 2 = extended-sRGB F16 intermediate.
+@@ -36,7 +37,10 @@ out f16vec4 frag_color;
+ void main() {
+   f16vec4 sampled =
+       texture(texture_sampler, v_texture_coords, float16_t(kDefaultMipBias));
+-  if (frag_info.output_mode == 1 || frag_info.source_transfer != 0) {
++  if (frag_info.output_mode == 1 || frag_info.source_transfer != 0 ||
++      frag_info.source_limited_10bit != 0 ||
++      ((frag_info.source_color_space == 2.0) !=
++       (frag_info.target_color_space == 2.0))) {
+     frag_color = f16vec4(ConvertHdrTexture(
+         vec4(sampled), frag_info.alpha, frag_info.source_transfer,
+         frag_info.source_primaries, frag_info.source_limited_10bit,
+diff --git a/engine/src/flutter/impeller/entity/shaders/texture_fill_strict_src.frag b/engine/src/flutter/impeller/entity/shaders/texture_fill_strict_src.frag
+index 743d17e..c121753 100644
+--- a/engine/src/flutter/impeller/entity/shaders/texture_fill_strict_src.frag
++++ b/engine/src/flutter/impeller/entity/shaders/texture_fill_strict_src.frag
+@@ -34,7 +34,10 @@ void main() {
+                                    frag_info.source_rect.w));
+   f16vec4 sampled =
+       texture(texture_sampler, texture_coords, float16_t(kDefaultMipBias));
+-  if (frag_info.output_mode == 1 || frag_info.source_transfer != 0) {
++  if (frag_info.output_mode == 1 || frag_info.source_transfer != 0 ||
++      frag_info.source_limited_10bit != 0 ||
++      ((frag_info.source_color_space == 2.0) !=
++       (frag_info.target_color_space == 2.0))) {
+     frag_color = f16vec4(ConvertHdrTexture(
+         vec4(sampled), frag_info.alpha, frag_info.source_transfer,
+         frag_info.source_primaries, frag_info.source_limited_10bit,
+diff --git a/engine/src/flutter/impeller/entity/shaders/tiled_texture_fill.frag b/engine/src/flutter/impeller/entity/shaders/tiled_texture_fill.frag
+index daa64aa..2a26042 100644
+--- a/engine/src/flutter/impeller/entity/shaders/tiled_texture_fill.frag
++++ b/engine/src/flutter/impeller/entity/shaders/tiled_texture_fill.frag
+@@ -44,7 +44,10 @@ void main() {
+         float16_t(frag_info.y_tile_mode)   // y tile mode
+     );
+   }
+-  if (frag_info.output_mode == 1 || frag_info.source_transfer != 0) {
++  if (frag_info.output_mode == 1 || frag_info.source_transfer != 0 ||
++      frag_info.source_limited_10bit != 0 ||
++      ((frag_info.source_color_space == 2.0) !=
++       (frag_info.target_color_space == 2.0))) {
+     frag_color = f16vec4(ConvertHdrTexture(
+         vec4(sampled), frag_info.alpha, frag_info.source_transfer,
+         frag_info.source_primaries, frag_info.source_limited_10bit,
+diff --git a/engine/src/flutter/lib/ui/painting/image_decoder_impeller.cc b/engine/src/flutter/lib/ui/painting/image_decoder_impeller.cc
+index e0ec476..98e68da 100644
+--- a/engine/src/flutter/lib/ui/painting/image_decoder_impeller.cc
++++ b/engine/src/flutter/lib/ui/painting/image_decoder_impeller.cc
+@@ -616,7 +616,10 @@ ImageDecoderImpeller::UnsafeUploadTextureToPrivate(
+                  << static_cast<int>(textureColorSpace);
+   texture_descriptor.color_space = textureColorSpace;
+   texture_descriptor.color_range_limited =
+-      OhosColorSpaceIsLimitedHdr(colorspace);
++      (image_info.format == impeller::PixelFormat::kR8G8B8A8UNormInt ||
++       image_info.format == impeller::PixelFormat::kB8G8R8A8UNormInt ||
++       image_info.format == impeller::PixelFormat::kB10G10R10A2UNorm) &&
++      OhosColorSpaceIsLimitedRgb(colorspace);
+ 
+   auto dest_texture =
+       context->GetResourceAllocator()->CreateTexture(texture_descriptor);
+diff --git a/engine/src/flutter/lib/ui/painting/image_encoding_impeller.cc b/engine/src/flutter/lib/ui/painting/image_encoding_impeller.cc
+index 3da9b00..7f6d9fe 100644
+--- a/engine/src/flutter/lib/ui/painting/image_encoding_impeller.cc
++++ b/engine/src/flutter/lib/ui/painting/image_encoding_impeller.cc
+@@ -269,8 +269,12 @@ int ImageEncodingImpeller::GetColorSpace(
+     const std::shared_ptr<impeller::Texture>& texture) {
+   const impeller::TextureDescriptor& desc = texture->GetTextureDescriptor();
+   switch (desc.color_space) {
++    case impeller::TextureColorSpace::kLinearSRGB:
++      return ColorSpace::kSRGB;
++    case impeller::TextureColorSpace::kLinearBT2020:
+     case impeller::TextureColorSpace::kExtendedSRGB:
+       return ColorSpace::kExtendedSRGB;
++    case impeller::TextureColorSpace::kLinearP3:
+     case impeller::TextureColorSpace::kDisplayP3:
+       return ColorSpace::kDisplayP3;
+     case impeller::TextureColorSpace::kPQ:
+@@ -308,6 +312,9 @@ int ImageEncodingImpeller::GetHdrColorSpace(
+       return static_cast<int>(ImageHdrColorSpace::kHLG);
+     case impeller::TextureColorSpace::kPQ:
+       return static_cast<int>(ImageHdrColorSpace::kPQ);
++    case impeller::TextureColorSpace::kLinearP3:
++    case impeller::TextureColorSpace::kLinearSRGB:
++    case impeller::TextureColorSpace::kLinearBT2020:
+     case impeller::TextureColorSpace::kSRGB:
+     case impeller::TextureColorSpace::kExtendedSRGB:
+     case impeller::TextureColorSpace::kDisplayP3:
+diff --git a/engine/src/flutter/lib/ui/painting/ohos_color_space.h b/engine/src/flutter/lib/ui/painting/ohos_color_space.h
+index d1f14e4..5317a8f 100644
+--- a/engine/src/flutter/lib/ui/painting/ohos_color_space.h
++++ b/engine/src/flutter/lib/ui/painting/ohos_color_space.h
+@@ -26,11 +26,13 @@ constexpr uint32_t kP3HLG = 11;
+ constexpr uint32_t kP3PQ = 12;
+ constexpr uint32_t kAdobeRGBLimit = 13;
+ constexpr uint32_t kDisplayP3Limit = 14;
++constexpr uint32_t kBT601SmpteCLimit = 18;
+ constexpr uint32_t kBT2020HLGLimit = 19;
+ constexpr uint32_t kBT2020PQLimit = 20;
+ constexpr uint32_t kP3HLGLimit = 21;
+ constexpr uint32_t kP3PQLimit = 22;
+ constexpr uint32_t kLinearP3 = 23;
++constexpr uint32_t kLinearSRGB = 24;
+ constexpr uint32_t kLinearBT2020 = 25;
+ // Internal marker for generated HLG pixels when primaries are not known.
+ constexpr uint32_t kHlgUnknownPrimaries = 0x7fffff00u;
+@@ -38,14 +40,12 @@ constexpr uint32_t kHlgUnknownPrimaries = 0x7fffff00u;
+ constexpr uint32_t kDisplayP3ColorSpaces[] = {
+     kDisplayP3,
+     kDisplayP3Limit,
+-    kLinearP3,
+ };
+ 
+ constexpr uint32_t kExtendedSRGBColorSpaces[] = {
+     kAdobeRGB,
+     kDciP3,
+     kAdobeRGBLimit,
+-    kLinearBT2020,
+ };
+ 
+ template <std::size_t N>
+@@ -56,6 +56,14 @@ inline bool ContainsColorSpace(uint32_t colorSpace,
+ 
+ inline impeller::TextureColorSpace TextureColorSpaceForOhos(
+     uint32_t colorSpace) {
++  switch (colorSpace) {
++    case kLinearP3:
++      return impeller::TextureColorSpace::kLinearP3;
++    case kLinearSRGB:
++      return impeller::TextureColorSpace::kLinearSRGB;
++    case kLinearBT2020:
++      return impeller::TextureColorSpace::kLinearBT2020;
++  }
+   if (ContainsColorSpace(colorSpace, kDisplayP3ColorSpaces)) {
+     return impeller::TextureColorSpace::kDisplayP3;
+   }
+@@ -100,6 +108,17 @@ inline bool OhosColorSpaceIsLimitedHdr(uint32_t colorSpace) {
+ #endif
+ }
+ 
++// ColorSpaceName 13..18 are SDR limited. Only expand integer RGB samples.
++inline bool OhosColorSpaceIsLimitedRgb(uint32_t colorSpace) {
++#ifdef FML_OS_OHOS
++  using namespace ohos_color_space_internal;
++  return (colorSpace >= kAdobeRGBLimit && colorSpace <= kBT601SmpteCLimit) ||
++         OhosColorSpaceIsLimitedHdr(colorSpace);
++#else
++  return false;
++#endif
++}
++
+ inline impeller::TextureColorSpace OhosColorSpaceToTextureColorSpace(
+     uint32_t colorSpace) {
+ #ifdef FML_OS_OHOS
+diff --git a/engine/src/flutter/shell/platform/ohos/ohos_image_generator.cpp b/engine/src/flutter/shell/platform/ohos/ohos_image_generator.cpp
+index 3055c9d..00b226b 100644
+--- a/engine/src/flutter/shell/platform/ohos/ohos_image_generator.cpp
++++ b/engine/src/flutter/shell/platform/ohos/ohos_image_generator.cpp
+@@ -436,7 +436,7 @@ class OhosExternalTextureSourceImpl final : public ExternalTextureSource {
+         OhosColorSpaceToTextureColorSpace(pixelmap_->color_space_);
+     auto texture_source = std::make_shared<impeller::OHBTextureSourceVK>(
+         context_vk, holder->window_buffer, textureColorSpace,
+-        OhosColorSpaceIsLimitedHdr(pixelmap_->color_space_));
++        OhosColorSpaceIsLimitedRgb(pixelmap_->color_space_));
+     if (!texture_source->IsValid()) {
+       FML_LOG(ERROR)
+           << "OHOS DMA: OHBTextureSourceVK rejected the native buffer ("

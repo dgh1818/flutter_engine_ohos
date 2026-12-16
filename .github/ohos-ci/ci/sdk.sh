@@ -3,7 +3,8 @@ set -euo pipefail
 base_url=https://github.com/zhongdaiqi/command-line-tools-for-hmos/releases/download/clt-26.0.0.851
 asset=commandline-tools-linux-x64-26.0.0.851
 sha=ab604bd92721d5cbcafd154e6461d46b9f1b105e7b89eab04a9d046681198082
-tmp=$(mktemp -d "$RUNNER_TEMP/sdk.XXXXXXXX")
+tmp="${RUNNER_TEMP:?}/ohos-sdk"
+mkdir "$tmp"
 cd "$tmp"
 for part in aa ab; do
   file="$asset.part_$part"
