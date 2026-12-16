@@ -29,12 +29,17 @@ on:
         description: Optional base64 AI test fixture via CLI
         type: string
         required: false
+      rebuild:
+        description: Ignore previous release artifacts and run Ninja
+        type: boolean
+        default: false
       jobs:
         description: Compile parallelism (1-64)
         type: string
         default: '3'
 permissions:
   contents: read
+  actions: read
 env:
   SOURCE_SHA: ${{ github.sha }}
   SOURCE_REPO: ${{ github.repository }}
@@ -93,17 +98,27 @@ jobs:
           HDR_DATA: ${{ inputs.hdr_data }}
           AI_DATA: ${{ inputs.ai_data }}
         run: bash ci/patches.sh
+      - name: Reuse verified binaries for identical inputs
+        id: reuse
+        if: "!inputs.rebuild"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 reuse.py
       - name: Prepare GitHub-hosted Ubuntu
+        if: steps.reuse.outputs.hit != 'true'
         env:
           RUNNER_KIND: ${{ runner.environment }}
         run: bash ci/ubuntu.sh
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        if: steps.reuse.outputs.hit != 'true'
         with:
           node-version: '20'
           package-manager-cache: false
       - name: Download and verify HarmonyOS CLI
+        if: steps.reuse.outputs.hit != 'true'
         run: bash ci/sdk.sh
       - name: Restore compiler cache
+        if: steps.reuse.outputs.hit != 'true'
         id: compiler
         continue-on-error: true
         uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
@@ -113,9 +128,10 @@ jobs:
           restore-keys: |
             ohos-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ohos-ci/ci/sdk.sh') }}-
       - name: Sync dependencies, build engine, host and HAR
+        if: steps.reuse.outputs.hit != 'true'
         run: bash ci/build.sh
       - name: Report compiler hits and misses
-        if: always()
+        if: always() && steps.reuse.outputs.hit != 'true'
         continue-on-error: true
         run: |
           export CCACHE_DIR="$RUNNER_TEMP/ohos-ccache" CCACHE_MAXSIZE=6G
