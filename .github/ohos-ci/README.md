@@ -21,6 +21,6 @@ bash .github/ohos-ci/ohos cloud both 3 /path/to/patches
 
 check 使用 e3723005 对应的原始文件和 SHA256，原版 PASS 表示复现历史问题。补丁测试只在提供对应输入时运行。实际引擎编译使用触发提交，若要叠加补丁则相关源文件必须与基线完全一致。
 
-构建机是 GitHub 托管的 Ubuntu 24.04 x64。通过 libpag/ohos-sdk 的 GitHub Release 获取 Linux CLI 6.0.0.868，按该发行资产 SHA256 校验。这是第三方镜像。使用 DEPS_ohos 同步第三方源码，关闭 Fuchsia 依赖及开发者 hooks，通过 ./ohos -t release 和 ./ohos -n har -t release 生成引擎及 HAR。构建需要访问 GitCode、Google、华为软件仓和 GitHub。标准机磁盘、内存与执行时长可能限制完整构建。
+构建机是 GitHub 托管的 Ubuntu 24.04 x64。通过 zhongdaiqi/command-line-tools-for-hmos 的 GitHub Release 获取 Linux CLI 26.0.0.851，校验分片及完整 ZIP 的 SHA256。这是第三方镜像。使用 DEPS_ohos 同步第三方源码，关闭 Fuchsia 依赖及开发者 hooks，通过 ./ohos -t release 和 ./ohos -n har -t release 生成引擎及 HAR。构建需要访问 GitCode、Google、华为软件仓和 GitHub。标准机磁盘、内存与执行时长可能限制完整构建。
 
 只在验证通过后上传引擎，保留 5 天。包含 flutter.har、libflutter.so、Linux 宿主工具子集（含 ARM64 目标 gen_snapshot、patched SDK 和 sky_engine）、manifest.json 与 SHA256SUMS。没有签名或发布应用，也没有做设备运行验证。
