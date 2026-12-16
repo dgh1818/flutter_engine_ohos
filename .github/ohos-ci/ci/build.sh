@@ -93,6 +93,30 @@ if [[ $PATCHES != none ]]; then
 fi
 cd "$src/engine"
 ( cd src/flutter/shell/platform/ohos/flutter_embedding && ohpm install )
+# Keep the OHOS default graph. Request only shipped host tools and dill outputs.
+export OHOS_CI_HOST_FILES="$root/ci/host-release.txt"
+python3 - <<'PY'
+from pathlib import Path
+p = Path("src/flutter/attachment/scripts/ohos.py")
+src = p.read_text()
+old = '  runCommand(f"ninja -C src/out/{outputName}{ninjaJobsArgument()}")'
+assert src.count(old) == 1
+p.write_text(src.replace(old, """  from pathlib import Path
+  import shlex
+  out = Path("src/out") / outputName
+  files = Path(os.environ["OHOS_CI_HOST_FILES"]).read_text().splitlines()
+  cmd = f"ninja -C {out}{ninjaJobsArgument()}"
+  targets = subprocess.check_output(["ninja", "-C", str(out), "-t", "targets", "all"], text=True)
+  available = {line.rsplit(": ", 1)[0].removeprefix("./") for line in targets.splitlines()}
+  selected = [f for f in files if f in available]
+  if selected:
+    runCommand(cmd + " " + shlex.join(selected), checkCode=True)
+  missing = [f for f in files if not (out / f).is_file()]
+  if missing:
+    print("Falling back to full host graph for", missing, flush=True)
+    runCommand(cmd, checkCode=True)
+  assert all((out / f).is_file() for f in files)"""))
+PY
 start=$(date +%s)
 echo "::notice::Starting OHOS ARM64 target and Linux host at $SOURCE_SHA"
 export CCACHE_DIR="${RUNNER_TEMP:?}/ohos-ccache"
@@ -125,14 +149,18 @@ hash -r
 har_start=$(date +%s)
 echo "::notice::Building HAR"
 ./ohos -n har -t release --use-ccache
+har_end=$(date +%s)
 [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
 mkdir "$root/dist"
 gzip -c "$log" >"$root/dist/compile.log.gz"
+for dir in ohos_release_arm64 host_release; do
+  gzip -c "src/out/$dir/.ninja_log" >"$root/dist/$dir.ninja_log.gz"
+done
 touch "$tmp/patch-hashes.txt"
 cp "$tmp/patch-hashes.txt" "$root/dist/"
 {
   echo "Engine + host: $((har_start-start)) seconds"
-  echo "HAR: $(($(date +%s)-har_start)) seconds"
+  echo "HAR: $((har_end-har_start)) seconds"
   ccache --show-stats
   du -sh "$CCACHE_DIR"
 } | tee "$root/dist/build-stats.txt" >> "$GITHUB_STEP_SUMMARY"
