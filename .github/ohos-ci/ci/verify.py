@@ -27,6 +27,14 @@ for directory,pattern in [(target/'flutter_patched_sdk','*.dill'),(target/'gen/d
     files=sorted(directory.rglob('*'))
     require(any(directory.rglob(pattern)),f'Missing {directory}/{pattern}')
     items.extend(p for p in files if p.is_file())
+# Keep tools under their Linux output paths. Never map these to Windows executables.
+for base in (target,host):
+    items.extend(sorted(p for p in base.rglob('*.dill') if p.is_file() and p not in items))
+for name in ('dart','dartaotruntime','dartvm','frontend_server_aot.dart.snapshot',
+             'frontend_server.dart.snapshot','impellerc','font-subset','const_finder.dart.snapshot',
+             'icudtl.dat','flutter_tester','libtessellator.so','libpath_ops.so'):
+    if (host/name).is_file():
+        items.append(host/name)
 manifest={}
 for p in items:
     st=p.stat()
@@ -58,6 +66,7 @@ for p in (har,so):
     shutil.copy2(p,dist/p.name)
 with tarfile.open(dist/'linux-tools.tar.gz','w:gz') as bundle:
     for p in items[2:]:
+        bundle.dereference=True
         bundle.add(p,arcname=str(p.relative_to(out)),recursive=False)
 with (dist/'SHA256SUMS').open('w') as f:
     for p in sorted(dist.iterdir()):

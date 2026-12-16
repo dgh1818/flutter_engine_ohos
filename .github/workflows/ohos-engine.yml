@@ -143,9 +143,40 @@ jobs:
         with:
           path: ${{ runner.temp }}/ohos-ccache
           key: ${{ steps.compiler.outputs.cache-primary-key }}
+      - name: Package Windows switch
+        run: |
+          cd switch
+          zip -q ../OHOS-Engine-Switch-3.47.9.zip engine.py *.cmd README.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: OHOS-Engine-Switch-3.47.9
+          path: .github/ohos-ci/OHOS-Engine-Switch-3.47.9.zip
+          retention-days: 90
+          if-no-files-found: error
       - name: Record capacity on failure
         if: failure()
         run: |
           df -h /
           free -h
           echo "See the first failing step in the Actions log." >> "$GITHUB_STEP_SUMMARY"
+  windows-switch:
+    needs: engine
+    if: (inputs.patches || 'both') == 'both'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ohos-ci
+      - name: Test actual release in an isolated Windows directory
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -c "import subprocess,os,pathlib,json,hashlib; root='repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/'; get=lambda p: subprocess.check_output(['gh','api',root+p]); a=next(x for x in json.loads(get('runs/'+os.environ['GITHUB_RUN_ID']+'/artifacts'))['artifacts'] if x['name']=='engine-'+os.environ['GITHUB_RUN_ID']+'-'+os.environ['GITHUB_RUN_ATTEMPT']); data=get('artifacts/'+str(a['id'])+'/zip'); assert 'sha256:'+hashlib.sha256(data).hexdigest()==a['digest']; pathlib.Path('release.zip').write_bytes(data)"
+          if ($LASTEXITCODE) { exit 1 }
+          python ci/test_switch.py release.zip

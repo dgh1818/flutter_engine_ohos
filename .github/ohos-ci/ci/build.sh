@@ -107,6 +107,22 @@ echo "::notice::Building HAR"
 ./ohos -n har -t release --use-ccache
 [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
 mkdir "$root/dist"
-if [[ $PATCHES != none ]]; then cp "$tmp/patch-hashes.txt" "$root/dist/"; fi
+touch "$tmp/patch-hashes.txt"
+cp "$tmp/patch-hashes.txt" "$root/dist/"
+{
+  echo "Engine + host: $((har_start-start)) seconds"
+  echo "HAR: $(($(date +%s)-har_start)) seconds"
+  ccache --show-stats
+  du -sh "$CCACHE_DIR"
+} | tee "$root/dist/build-stats.txt" >> "$GITHUB_STEP_SUMMARY"
+for dir in ohos_release_arm64 host_release; do
+  ninja -C "src/out/$dir" -t commands | awk -v dir="$dir" '
+    /ccache/ && / -c / && /clang/ {
+      if (dir=="ohos_release_arm64" && $0 !~ /aarch64|arm64-linux|BiSheng/) next
+      if (++n==1) print dir ": " $0
+    }
+    END { print dir " ccache commands: " n+0; if (!n) exit 1 }
+  ' | tee -a "$root/dist/ninja-ccache.txt"
+done
 cp "$tmp/engine.diff" "$root/dist/engine.diff"
 python3 "$root/ci/verify.py" "$PWD/src/out" "$root/dist" "$start" "$har_start"
