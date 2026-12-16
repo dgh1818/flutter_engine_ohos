@@ -71,7 +71,22 @@ if [[ $MODE == cloud ]]; then
     *) exit 2 ;;
   esac
 fi
-git diff --binary HEAD -- engine/src/.gn engine/src/flutter/tools/gn >"$tmp/engine.diff"
+# Probe only the unsupported OHOS warning exception. Keep -Werror.
+cxx="$DEVECO_SDK_HOME/default/hms/native/BiSheng/bin/clang++"
+"$cxx" --version
+compiler_gn=engine/src/build/config/compiler/BUILD.gn
+warning=-Wno-error=float-to-int-overflow
+probe=("$cxx" --target=aarch64-linux-ohos -Werror -x c++ -fsyntax-only -)
+"${probe[@]}" </dev/null
+if grep -Fq -- "$warning" "$compiler_gn" &&
+   ! "${probe[@]}" "$warning" </dev/null 2>"$tmp/diagnostic"; then
+  cat "$tmp/diagnostic"
+  grep -Eq 'unknown warning option.*float-to-int-overflow' "$tmp/diagnostic"
+  sed -i '/^[[:space:]]*"-Wno-error=float-to-int-overflow",[[:space:]]*$/d' "$compiler_gn"
+  if grep -Fq -- "$warning" "$compiler_gn"; then exit 1; fi
+  echo "::notice::Omitted unsupported float-to-int-overflow exception on this SDK"
+fi
+git diff --binary HEAD -- "$compiler_gn" engine/src/.gn engine/src/flutter/tools/gn >"$tmp/engine.diff"
 if [[ $PATCHES != none ]]; then
   sha256sum "$root/tests/"*.patch | sed 's|  .*/|  |' >"$tmp/patch-hashes.txt"
 fi
