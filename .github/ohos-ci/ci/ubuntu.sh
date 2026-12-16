@@ -16,3 +16,13 @@ sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
   libgbm-dev libglu1-mesa-dev libunwind-dev libtool rsync
 df -h /
 free -h
+
+# Keep headroom for overlapping release link steps on disposable hosted VMs.
+if (( $(df --output=avail -BG / | tail -1 | tr -dc '0-9') > 85 )); then
+  swap="$RUNNER_TEMP/ohos.swap"
+  sudo install -m 600 /dev/null "$swap"
+  sudo fallocate -l 10G "$swap"
+  sudo mkswap "$swap"
+  sudo swapon "$swap" || echo "::warning::Extra swap unavailable"
+  free -h
+fi

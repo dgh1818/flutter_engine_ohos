@@ -99,7 +99,27 @@ export CCACHE_DIR="${RUNNER_TEMP:?}/ohos-ccache"
 export CCACHE_MAXSIZE=6G CCACHE_COMPILERCHECK=content
 mkdir -p "$CCACHE_DIR"
 ccache --zero-stats
-./ohos -t release --use-ccache
+# Cache hits can replay many megabytes of warnings in seconds.
+log="$tmp/compile.log"
+(
+  while sleep 60; do
+    echo "Compile elapsed: $(( $(date +%s) - start ))s"
+    tail -c 8192 "$log" | tail -n 2 | cut -c 1-200
+    free -h
+    df -h .
+    ccache --show-stats | head -n 10 || true
+  done
+) &
+monitor=$!
+rc=0
+./ohos -t release --use-ccache >"$log" 2>&1 || rc=$?
+kill "$monitor" 2>/dev/null || true
+if ((rc)); then
+  grep -E 'FAILED:|fatal error:|error:|Killed' "$log" | cut -c 1-400 | tail -n 60 || true
+  tail -n 80 "$log" | cut -c 1-400
+  exit "$rc"
+fi
+tail -n 6 "$log" | cut -c 1-400
 export PATH="$tools/bin:$tools/hvigor/bin:$PATH"
 hash -r
 har_start=$(date +%s)
@@ -107,6 +127,7 @@ echo "::notice::Building HAR"
 ./ohos -n har -t release --use-ccache
 [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
 mkdir "$root/dist"
+gzip -c "$log" >"$root/dist/compile.log.gz"
 touch "$tmp/patch-hashes.txt"
 cp "$tmp/patch-hashes.txt" "$root/dist/"
 {
