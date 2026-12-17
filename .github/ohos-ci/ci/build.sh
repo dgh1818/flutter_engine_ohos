@@ -117,6 +117,14 @@ p.write_text(src.replace(old, """  from pathlib import Path
     runCommand(cmd, checkCode=True)
   assert all((out / f).is_file() for f in files)"""))
 PY
+export NINJA_REPORT="$root/measurements"
+python3 "$root/ci/ninja_state.py" prepare
+mkdir "$tmp/trace"
+cat > "$tmp/trace/ninja" <<'EOF'
+#!/bin/bash
+exec /usr/bin/ninja -d explain "$@"
+EOF
+chmod +x "$tmp/trace/ninja"
 start=$(date +%s)
 echo "::notice::Starting OHOS ARM64 target and Linux host at $SOURCE_SHA"
 export CCACHE_DIR="${RUNNER_TEMP:?}/ohos-ccache"
@@ -136,8 +144,9 @@ log="$tmp/compile.log"
 ) &
 monitor=$!
 rc=0
-./ohos -t release --use-ccache >"$log" 2>&1 || rc=$?
+PATH="$tmp/trace:$PATH" ./ohos -t release --use-ccache >"$log" 2>&1 || rc=$?
 kill "$monitor" 2>/dev/null || true
+gzip -c "$log" > "$NINJA_REPORT/compile.log.gz"
 if ((rc)); then
   grep -E 'FAILED:|fatal error:|error:|Killed' "$log" | cut -c 1-400 | tail -n 60 || true
   tail -n 80 "$log" | cut -c 1-400
@@ -152,7 +161,8 @@ echo "::notice::Building HAR"
 har_end=$(date +%s)
 [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
 mkdir "$root/dist"
-gzip -c "$log" >"$root/dist/compile.log.gz"
+cp "$NINJA_REPORT/compile.log.gz" "$root/dist/"
+python3 "$root/ci/ninja_state.py" finish "$log"
 for dir in ohos_release_arm64 host_release; do
   gzip -c "src/out/$dir/.ninja_log" >"$root/dist/$dir.ninja_log.gz"
 done
@@ -175,3 +185,8 @@ for dir in ohos_release_arm64 host_release; do
 done
 cp "$tmp/engine.diff" "$root/dist/engine.diff"
 python3 "$root/ci/verify.py" "$PWD/src/out" "$root/dist" "$start" "$har_start"
+
+cp "$root/dist/"{*.ninja_log.gz,build-stats.txt,ninja-ccache.txt,manifest.json} "$NINJA_REPORT/"
+if [[ $NINJA_PROBE != true && $NINJA_EXACT != true ]]; then
+  python3 "$root/ci/ninja_state.py" save
+fi

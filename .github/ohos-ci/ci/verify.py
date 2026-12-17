@@ -40,7 +40,10 @@ for p in items:
     st=p.stat()
     require(st.st_size>0 or p.suffix not in ('.so','.har','.dill',''),f'Empty {p}')
     if p==har or (os.environ['MODE']=='cloud' and p==so):
-        require(st.st_mtime >= (har_start if p==har else start)-2,f'Stale {p}')
+        if st.st_mtime < (har_start if p==har else start)-2:
+            report=os.getenv('NINJA_REPORT')
+            state=json.loads((Path(report)/'state.json').read_text()) if report else {}
+            require(p==so and state.get('restored') and state['old_so']==sha(p),f'Stale {p}')
     manifest[str(p.relative_to(out))]=dict(bytes=st.st_size,mtime_ns=st.st_mtime_ns,sha256=sha(p),predates_build=st.st_mtime<start)
 for p,machine in [(so,183),(snap,62),(host/'gen_snapshot',62)]:
     with p.open('rb') as f:

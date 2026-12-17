@@ -29,6 +29,10 @@ on:
         description: Optional base64 AI test fixture via CLI
         type: string
         required: false
+      ninja_probe:
+        description: Test a one-line HDR edit without publishing binaries
+        type: boolean
+        default: false
       rebuild:
         description: Ignore previous release artifacts and run Ninja
         type: boolean
@@ -44,6 +48,7 @@ env:
   SOURCE_SHA: ${{ github.sha }}
   SOURCE_REPO: ${{ github.repository }}
   TEST_SHA: e372300576407928987cefd2ffbb2a5b6afd21eb
+  NINJA_PROBE: ${{ inputs.ninja_probe && 'true' || 'false' }}
   MODE: ${{ inputs.mode || 'cloud' }}
   PATCHES: ${{ inputs.patches || 'both' }}
   FLUTTER_OHOS_BUILD_JOBS: ${{ inputs.jobs || '3' }}
@@ -100,7 +105,7 @@ jobs:
         run: bash ci/patches.sh
       - name: Reuse verified binaries for identical inputs
         id: reuse
-        if: "!inputs.rebuild"
+        if: "!inputs.rebuild && !inputs.ninja_probe"
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 reuse.py
@@ -127,8 +132,20 @@ jobs:
           key: ohos-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ohos-ci/ci/sdk.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ohos-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ohos-ci/ci/sdk.sh') }}-
+      - name: Restore Ninja outputs
+        if: steps.reuse.outputs.hit != 'true'
+        id: ninja
+        continue-on-error: true
+        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
+        with:
+          path: ${{ runner.temp }}/ohos-ninja
+          key: ninja-v1-${{ env.PATCHES }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ohos-ci/ci/sdk.sh') }}-${{ github.sha }}
+          restore-keys: |
+            ninja-v1-${{ env.PATCHES }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ohos-ci/ci/sdk.sh') }}-
       - name: Sync dependencies, build engine, host and HAR
         if: steps.reuse.outputs.hit != 'true'
+        env:
+          NINJA_EXACT: ${{ steps.ninja.outputs.cache-hit }}
         run: bash ci/build.sh
       - name: Report compiler hits and misses
         if: always() && steps.reuse.outputs.hit != 'true'
@@ -143,7 +160,16 @@ jobs:
               echo '```'
             } | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Upload Ninja measurements
+        if: always() && steps.reuse.outputs.hit != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: .github/ohos-ci/measurements/
+          name: ninja-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: warn
       - name: Publish verified release files
+        if: "!inputs.ninja_probe"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: engine-${{ github.run_id }}-${{ github.run_attempt }}
@@ -153,17 +179,26 @@ jobs:
           retention-days: 90
           compression-level: 0
       - name: Save compiler cache for the next build
-        if: success() && steps.compiler.outputs.cache-primary-key != ''
+        if: success() && !inputs.ninja_probe && steps.compiler.outputs.cache-primary-key != ''
         continue-on-error: true
         uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
         with:
           path: ${{ runner.temp }}/ohos-ccache
           key: ${{ steps.compiler.outputs.cache-primary-key }}
+      - name: Save incremental Ninja outputs
+        if: success() && steps.ninja.outputs.cache-hit != 'true' && !inputs.ninja_probe && steps.ninja.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
+        with:
+          path: ${{ runner.temp }}/ohos-ninja
+          key: ${{ steps.ninja.outputs.cache-primary-key }}
       - name: Package Windows switch
+        if: "!inputs.ninja_probe"
         run: |
           cd switch
           zip -q ../OHOS-Engine-Switch-3.47.9.zip engine.py *.cmd README.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: "!inputs.ninja_probe"
         with:
           name: OHOS-Engine-Switch-3.47.9
           path: .github/ohos-ci/OHOS-Engine-Switch-3.47.9.zip
@@ -177,7 +212,7 @@ jobs:
           echo "See the first failing step in the Actions log." >> "$GITHUB_STEP_SUMMARY"
   windows-switch:
     needs: engine
-    if: (inputs.patches || 'both') == 'both'
+    if: ${{ !inputs.ninja_probe && (inputs.patches || 'both') == 'both' }}
     runs-on: windows-2025
     timeout-minutes: 15
     permissions:
