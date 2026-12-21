@@ -114,7 +114,7 @@ jobs:
         env:
           RUNNER_KIND: ${{ runner.environment }}
         run: bash ci/ubuntu.sh
-      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: steps.reuse.outputs.hit != 'true'
         with:
           node-version: '20'
@@ -126,7 +126,7 @@ jobs:
         if: steps.reuse.outputs.hit != 'true'
         id: compiler
         continue-on-error: true
-        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/ohos-ccache
           key: ohos-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ohos-ci/ci/sdk.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -136,7 +136,7 @@ jobs:
         if: steps.reuse.outputs.hit != 'true'
         id: ninja
         continue-on-error: true
-        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/ohos-ninja
           key: ninja-v1-${{ env.PATCHES }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ohos-ci/ci/sdk.sh') }}-${{ github.sha }}
@@ -181,14 +181,14 @@ jobs:
       - name: Save compiler cache for the next build
         if: success() && !inputs.ninja_probe && steps.compiler.outputs.cache-primary-key != ''
         continue-on-error: true
-        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/ohos-ccache
           key: ${{ steps.compiler.outputs.cache-primary-key }}
       - name: Save incremental Ninja outputs
         if: success() && steps.ninja.outputs.cache-hit != 'true' && !inputs.ninja_probe && steps.ninja.outputs.cache-primary-key != ''
         continue-on-error: true
-        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/ohos-ninja
           key: ${{ steps.ninja.outputs.cache-primary-key }}
